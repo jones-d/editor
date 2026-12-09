@@ -73,6 +73,7 @@
     "zod": ">=4.6.7 <4.7"
   },
   "devDependencies": {
+    "@local/plugin-parametric-furniture": "*",
     "@modelcontextprotocol/client": "^2.4.0",
     "@pascal-app/core": "^1.1.5",
     "@pascal/typescript-config": "*",

@@ -202,6 +202,19 @@
       }
     },
     {
+      "name": "create_furniture",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it creates a parametric furniture node in the connected Pascal scene.",
+        "destructiveHint": "Its intended operation adds new modeled state without deleting or replacing existing Pascal scene or project state.",
+        "openWorldHint": "It operates on the connected Pascal scene and project store without accessing the public internet."
+      }
+    },
+    {
       "name": "create_house_from_brief",
       "annotations": {
         "readOnlyHint": false,
@@ -628,6 +641,19 @@
         "readOnlyHint": "It only reads the scene's collections and their members.",
         "destructiveHint": "It changes nothing.",
         "openWorldHint": "It reads only the active scene."
+      }
+    },
+    {
+      "name": "list_furniture",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It lists parametric furniture from the session scene or a stored project without changing or selecting a scene.",
+        "destructiveHint": "It does not create, update, replace, delete, load, or save Pascal scene or project state.",
+        "openWorldHint": "It operates on the connected Pascal scene and project store without accessing the public internet."
       }
     },
     {
@@ -1109,6 +1135,19 @@
         "readOnlyHint": "It is not read-only because reverses a recorded change and mutates the active Pascal scene and history state.",
         "destructiveHint": "Reversing history changes the active scene and can remove changes currently present in it.",
         "openWorldHint": "It operates on the connected Pascal scene or project service without accessing the public internet."
+      }
+    },
+    {
+      "name": "update_furniture",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "It is not read-only because it changes the parameters, position or rotation of a furniture node.",
+        "destructiveHint": "It overwrites the stored parameters of an existing furniture node in the connected Pascal scene.",
+        "openWorldHint": "It operates on the connected Pascal scene and project store without accessing the public internet."
       }
     },
     {

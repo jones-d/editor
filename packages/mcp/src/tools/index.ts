@@ -17,6 +17,7 @@ import { registerClearScene } from './clear-scene'
 import { registerConstructionTools } from './construction-tools'
 import { registerExportGlb } from './export-glb'
 import { registerExportJson } from './export-json'
+import { registerFurnitureTools } from './furniture'
 import { registerGetScene } from './get-scene'
 import { registerMeasure } from './measure'
 import { registerPhotoToSceneTool } from './photo-to-scene'
@@ -79,6 +80,7 @@ export function registerTools(
   registerApplyPatch(server, operations)
   registerClearScene(server, operations)
   registerSetZone(server, operations)
+  registerFurnitureTools(server, operations)
   registerUndo(server, operations)
   registerRedo(server, operations)
   registerExportJson(server, operations)

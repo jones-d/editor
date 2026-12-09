@@ -7,6 +7,7 @@ import {
   hierarchyCycleErrors,
   type NodeDeletionPlan,
   type NodeDeletionScene,
+  nodeRegistry,
   pauseSceneHistory,
   pauseSpaceDetection,
   planNodeDeletion,
@@ -691,7 +692,8 @@ export class SceneBridge {
       if (node.type === 'site' && node.visible === false) {
         warnings.push({ nodeId: id, path: 'visible', message: HIDDEN_SITE_NOTE })
       }
-      const res = AnyNodeSchema.safeParse(node)
+      // A kind a plugin registered is checked against its own schema, as verify_scene does.
+      const res = (nodeRegistry.get(node.type)?.schema ?? AnyNodeSchema).safeParse(node)
       if (res.success) continue
       for (const issue of res.error.issues) {
         errors.push({

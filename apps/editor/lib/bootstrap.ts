@@ -1,3 +1,4 @@
+import { parametricFurnitureDefinition } from '@local/plugin-parametric-furniture'
 import { mintHostPanel, mintPlugin } from '@mint/pascal-plugin'
 import {
   type AnyNodeDefinition,
@@ -64,6 +65,12 @@ function loadBuiltinsSync(): void {
     // persists — without this guard we'd throw on the first duplicate.
     if (nodeRegistry.has((def as AnyNodeDefinition).kind)) continue
     registerNode(def as AnyNodeDefinition)
+  }
+  // Parametric furniture is registered with the built-ins rather than loaded
+  // as a plugin: a piece an agent created over MCP then renders in every
+  // project, with no per-project install step.
+  if (!nodeRegistry.has(parametricFurnitureDefinition.kind)) {
+    registerNode(parametricFurnitureDefinition as unknown as AnyNodeDefinition)
   }
 
   if (isDev()) {

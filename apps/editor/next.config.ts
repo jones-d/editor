@@ -47,6 +47,7 @@ const nextConfig: NextConfig = {
     '@pascal-app/plugin-landscape',
     '@pascal-app/plugin-streetscape',
     '@pascal-app/plugin-trees',
+    '@local/plugin-parametric-furniture',
     '@mint/pascal-plugin',
     '@pascal-app/plugin-bones',
     '@webxr/plugin',
