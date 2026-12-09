@@ -157,6 +157,11 @@ import { sfxEmitter } from '../../lib/sfx-bus'
 import { SITE_BOUNDARY_DRAG_LABEL, siteBoundaryHandlesEnabled } from '../../lib/site-boundary'
 import { resolveSlabPlanPointSnap } from '../../lib/slab-plan-snap'
 import {
+  createWheelClassifier,
+  isApplePlatform,
+  readWheelPreference,
+} from '../../lib/trackpad-wheel'
+import {
   cancelPendingZonePaint,
   focusedUnitNode,
   paintZoneMembership,
@@ -7752,6 +7757,46 @@ export function FloorplanPanel({
     ],
   )
 
+  // Trackpad two-finger scroll: the plan follows the fingers. Shares the zoom's
+  // deferred commit, so a scroll and its momentum tail settle once.
+  const panViewportByClientDelta = useCallback(
+    (deltaX: number, deltaY: number) => {
+      if (!canZoomFloorplanDuringNavigation(floorplanRotationStateRef.current !== null)) return
+      const svg = svgRef.current
+      const currentViewport = latestViewportRef.current ?? latestFittedViewportRef.current
+      if (!(svg && currentViewport)) return
+      const clientWidth = svg.getBoundingClientRect().width
+      if (!(clientWidth > 0)) return
+      const unitsPerPixel = currentViewport.width / clientWidth
+      const nextViewport = {
+        centerX: currentViewport.centerX + deltaX * unitsPerPixel,
+        centerY: currentViewport.centerY + deltaY * unitsPerPixel,
+        width: currentViewport.width,
+      }
+      const userRotationDeg = latestFloorplanUserRotationDegRef.current
+      const sceneRotationDeg = FLOORPLAN_VIEW_ROTATION_DEG + userRotationDeg - buildingRotationDeg
+      const localCenter = rotateSvgPoint(
+        { x: nextViewport.centerX, y: nextViewport.centerY },
+        -sceneRotationDeg,
+      )
+      stopFloorplanViewAnimation()
+      floorplanViewportInteractionInProgressRef.current = true
+      applyFloorplanViewportImperatively(nextViewport)
+      scheduleFloorplanZoomCommit()
+      floorplanZoomPoseRef.current = { localCenter, userRotationDeg, viewWidth: nextViewport.width }
+      if (visibleScene(useEditor.getState()) === 'split') {
+        publishFloorplanNavigationPose(localCenter, userRotationDeg, nextViewport.width)
+      }
+    },
+    [
+      applyFloorplanViewportImperatively,
+      buildingRotationDeg,
+      publishFloorplanNavigationPose,
+      scheduleFloorplanZoomCommit,
+      stopFloorplanViewAnimation,
+    ],
+  )
+
   useEffect(
     () => () => {
       if (floorplanZoomCommitTimerRef.current !== null) {
@@ -11387,6 +11432,13 @@ export function FloorplanPanel({
       return
     }
 
+    const trackpadNavigation = isApplePlatform(
+      typeof navigator === 'undefined' ? undefined : navigator,
+    )
+    const classifyWheel = createWheelClassifier(
+      readWheelPreference(typeof window === 'undefined' ? undefined : window.localStorage),
+    )
+
     const getFallbackClientPoint = () => {
       const rect = svg.getBoundingClientRect()
       return {
@@ -11400,7 +11452,26 @@ export function FloorplanPanel({
       event.stopPropagation()
 
       floorplanNavigationSyncScheduler.flush()
-      const widthFactor = Math.exp(event.deltaY * (event.ctrlKey ? 0.003 : 0.0015))
+      const gesture = trackpadNavigation
+        ? classifyWheel({
+            deltaX: event.deltaX,
+            deltaY: event.deltaY,
+            deltaMode: event.deltaMode,
+            ctrlKey: event.ctrlKey,
+            shiftKey: event.shiftKey,
+            altKey: event.altKey,
+            wheelDeltaY: (event as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY,
+            timeStamp: event.timeStamp,
+          })
+        : 'mouse-wheel'
+      if (gesture === 'pan' || gesture === 'orbit') {
+        // Apple trackpad two-finger scroll: move the plan rather than zoom it.
+        panViewportByClientDelta(event.deltaX, event.deltaY)
+        return
+      }
+      // A pinch arrives in small steps; cap one so a fast pinch cannot leap.
+      const deltaY = event.ctrlKey ? Math.max(-40, Math.min(40, event.deltaY)) : event.deltaY
+      const widthFactor = Math.exp(deltaY * (event.ctrlKey ? 0.003 : 0.0015))
       zoomViewportAtClientPoint(event.clientX, event.clientY, widthFactor)
     }
 
@@ -11452,7 +11523,12 @@ export function FloorplanPanel({
       svg.removeEventListener('gesturechange', handleGestureChange)
       svg.removeEventListener('gestureend', handleGestureEnd)
     }
-  }, [commitFloorplanZoom, floorplanNavigationSyncScheduler, zoomViewportAtClientPoint])
+  }, [
+    commitFloorplanZoom,
+    floorplanNavigationSyncScheduler,
+    panViewportByClientDelta,
+    zoomViewportAtClientPoint,
+  ])
 
   const restoreGroundLevelStructureSelection = useCallback(() => {
     const sceneNodes = useScene.getState().nodes
@@ -11749,6 +11825,7 @@ export function FloorplanPanel({
             onPointerLeave={handleSvgPointerLeave}
             onPointerMove={handleSvgPointerMove}
             onPointerUp={handleSvgPointerUp}
+            data-floorplan-surface=""
             ref={svgRef}
             style={{
               cursor:

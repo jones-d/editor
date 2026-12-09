@@ -61,6 +61,7 @@ import {
   setKeyboardPanKey,
   syncKeyboardPanMotion,
 } from '../../lib/keyboard-pan'
+import { createTwistGate, createTwoFingerTracker, dollyDeltaForScale } from '../../lib/map-gestures'
 import {
   diveFloorY,
   MAX_ORBIT_POLAR_ANGLE,
@@ -70,6 +71,12 @@ import {
 } from '../../lib/orbit-floor-clearance'
 import { orbitNearPlane } from '../../lib/orbit-near-plane'
 import { editorOwnsOneFingerDrag } from '../../lib/touch-gesture-priority'
+import {
+  createWheelClassifier,
+  isApplePlatform,
+  pinchDollyDelta,
+  readWheelPreference,
+} from '../../lib/trackpad-wheel'
 import useEditor, { takePreviewCameraRestore } from '../../store/use-editor'
 import {
   useActiveHandleDrag,
@@ -155,6 +162,8 @@ const transitionFreezeTarget = new Vector3()
 const keyboardPanSpherical = new Spherical()
 /** Mouse/touch orbit speed (camera-controls default 1): slower for precise looks. */
 const ORBIT_ROTATE_SPEED = 0.6
+/** Pinch-to-zoom speed on touch screens (camera-controls default 1). */
+const TOUCH_DOLLY_SPEED = 0.6
 // In 2D-only view the canvas is paused, so the floor plan drives WASD, orbit and
 // top view itself (`floorplan-panel.tsx`) and the camera stands down.
 const planOwnsNavigation = () => visibleScene(useEditor.getState()) === '2d'
@@ -1110,23 +1119,19 @@ export const CustomCameraControls = ({
     ),
   })
   const touches = useMemo(() => {
-    const twoFingerAction =
-      cameraMode === 'orthographic'
-        ? CameraControlsImpl.ACTION.TOUCH_ZOOM_TRUCK
-        : CameraControlsImpl.ACTION.TOUCH_DOLLY_TRUCK
-
     const oneFingerAction = isPreviewMode
       ? CameraControlsImpl.ACTION.TOUCH_TRUCK
       : isInteracting
         ? CameraControlsImpl.ACTION.NONE
-        : CameraControlsImpl.ACTION.TOUCH_ROTATE
+        : CameraControlsImpl.ACTION.TOUCH_SCREEN_PAN
 
+    // Two fingers are handled by the map-gesture listener below (pan, pinch, twist, tilt).
     return {
       one: oneFingerAction,
-      two: twoFingerAction,
+      two: CameraControlsImpl.ACTION.NONE,
       three: CameraControlsImpl.ACTION.TOUCH_ROTATE,
     }
-  }, [cameraMode, isPreviewMode, isInteracting])
+  }, [isPreviewMode, isInteracting])
 
   useEffect(() => {
     if (isFirstPersonMode) return
@@ -1282,12 +1287,214 @@ export const CustomCameraControls = ({
       updateNavigationCursor()
     }
 
+    // Trackpad navigation (Apple devices): two-finger scroll pans, Shift/Option + scroll
+    // orbits, pinch zooms toward the cursor. A mouse wheel zooms as before. Elsewhere, and
+    // for a mouse wheel, the controls' own listener handles the event untouched.
+    const trackpadNavigation = isApplePlatform(
+      typeof navigator === 'undefined' ? undefined : navigator,
+    )
+    const classifyWheel = createWheelClassifier(
+      readWheelPreference(typeof window === 'undefined' ? undefined : window.localStorage),
+    )
+
     const onWheel = (event: WheelEvent) => {
-      // Zooming in carries on past the closest orbit, the target with it; zooming out stops at
-      // the farthest, or the eye would drift off the site. Seen before the controls' own listener.
-      if (controls.current) controls.current.infinityDolly = event.deltaY < 0
+      const control = controls.current
+      // Labels and other overlays sit on top of the canvas inside the element the controls
+      // listen on; a wheel over them must be handled here too, so listen document-wide and
+      // keep only events inside that element.
+      const surface =
+        (control as unknown as { _domElement?: HTMLElement } | null)?._domElement ?? gl.domElement
+      if (!(event.target instanceof Node && surface.contains(event.target))) return
+      if (event.target instanceof Element && event.target.closest('[data-floorplan-surface]'))
+        return
+      const gesture = trackpadNavigation
+        ? classifyWheel({
+            deltaX: event.deltaX,
+            deltaY: event.deltaY,
+            deltaMode: event.deltaMode,
+            ctrlKey: event.ctrlKey,
+            shiftKey: event.shiftKey,
+            altKey: event.altKey,
+            wheelDeltaY: (event as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY,
+            timeStamp: event.timeStamp,
+          })
+        : 'mouse-wheel'
+
       beginLocalCameraInteraction()
       cameraDraggingLifecycle.scheduleEnd()
+
+      if (!control || !control.enabled || gesture === 'mouse-wheel') {
+        // Zooming in carries on past the closest orbit, the target with it; zooming out stops at
+        // the farthest, or the eye would drift off the site. Seen before the controls' own listener.
+        if (control) control.infinityDolly = event.deltaY < 0
+        return
+      }
+
+      // Ours: keep the page from scrolling or zooming, and the controls from zooming too.
+      event.preventDefault()
+      event.stopImmediatePropagation()
+
+      // The controls' drag helpers, the same ones a middle-drag and their own wheel use.
+      const internals = control as unknown as {
+        _elementRect: DOMRect
+        _getClientRect(target: DOMRect): DOMRect | undefined
+        _truckInternal(dx: number, dy: number, toOffset: boolean, screenSpace: boolean): void
+        _dollyInternal(delta: number, x: number, y: number): void
+        _zoomInternal(delta: number, x: number, y: number): void
+      }
+      internals._getClientRect(internals._elementRect)
+      const rect = internals._elementRect
+
+      if (gesture === 'pan') {
+        // The view follows the fingers, like scrolling a page.
+        internals._truckInternal(event.deltaX, event.deltaY, false, true)
+        return
+      }
+
+      if (gesture === 'orbit') {
+        if (rect.height <= 0) return
+        const perPixel = (Math.PI * 2 * ORBIT_ROTATE_SPEED) / rect.height
+        control.rotate(event.deltaX * perPixel, event.deltaY * perPixel, false)
+        return
+      }
+
+      // Pinch.
+      if (rect.width <= 0 || rect.height <= 0) return
+      const x = ((event.clientX - rect.x) / rect.width) * 2 - 1
+      const y = ((event.clientY - rect.y) / rect.height) * -2 + 1
+      const delta = pinchDollyDelta(event.deltaY)
+      control.infinityDolly = delta > 0
+      // Both helpers read a negative delta as "closer".
+      if (cameraMode === 'orthographic') internals._zoomInternal(-delta, x, y)
+      else internals._dollyInternal(-delta, x, y)
+    }
+
+    // ── Map-style gestures (Apple Maps / Google Maps conventions) ──────────────
+    // Touch screens: two fingers pan, pinch, twist to rotate, and drag up/down side by side
+    // to tilt. Safari on a Mac trackpad reports pinch and twist as gesture events.
+    type NavInternals = {
+      _elementRect: DOMRect
+      _getClientRect(target: DOMRect): DOMRect | undefined
+      _truckInternal(dx: number, dy: number, toOffset: boolean, screenSpace: boolean): void
+      _dollyInternal(delta: number, x: number, y: number): void
+      _zoomInternal(delta: number, x: number, y: number): void
+    }
+    const inNavigationSurface = (target: EventTarget | null) => {
+      const control = controls.current
+      if (!control?.enabled) return null
+      const surface =
+        (control as unknown as { _domElement?: HTMLElement })._domElement ?? gl.domElement
+      if (!(target instanceof Element && surface.contains(target))) return null
+      if (target.closest('[data-floorplan-surface]')) return null
+      return control
+    }
+    const applyMapStep = (
+      control: CameraControlsImpl,
+      step: { panX?: number; panY?: number; scale?: number; rotation?: number; tiltY?: number },
+      clientX: number,
+      clientY: number,
+    ) => {
+      beginLocalCameraInteraction()
+      cameraDraggingLifecycle.scheduleEnd()
+      const internals = control as unknown as NavInternals
+      internals._getClientRect(internals._elementRect)
+      const rect = internals._elementRect
+      if (rect.width <= 0 || rect.height <= 0) return
+      // The view follows the fingers.
+      if (step.panX || step.panY) {
+        internals._truckInternal(-(step.panX ?? 0), -(step.panY ?? 0), false, true)
+      }
+      if (step.scale && step.scale !== 1) {
+        const x = ((clientX - rect.x) / rect.width) * 2 - 1
+        const y = ((clientY - rect.y) / rect.height) * -2 + 1
+        const delta = dollyDeltaForScale(step.scale, control.dollySpeed)
+        control.infinityDolly = step.scale > 1
+        if (cameraMode === 'orthographic') internals._zoomInternal(delta, x, y)
+        else internals._dollyInternal(delta, x, y)
+      }
+      // Twist turns the scene with the fingers; fingers up tilts toward the horizon.
+      const tilt = step.tiltY ? (-step.tiltY * Math.PI) / rect.height : 0
+      if (step.rotation || tilt) control.rotate(step.rotation ?? 0, tilt, false)
+    }
+
+    const fingerTouches = (event: TouchEvent) =>
+      Array.from(event.touches).filter(
+        (touch) => (touch as Touch & { touchType?: string }).touchType !== 'stylus',
+      )
+    let twoFinger: ReturnType<typeof createTwoFingerTracker> | null = null
+    const onTouchStart = (event: TouchEvent) => {
+      const fingers = fingerTouches(event)
+      const [a, b] = fingers
+      twoFinger =
+        fingers.length === 2 &&
+        a &&
+        b &&
+        inNavigationSurface(a.target) &&
+        inNavigationSurface(b.target)
+          ? createTwoFingerTracker({ x: a.clientX, y: a.clientY }, { x: b.clientX, y: b.clientY })
+          : null
+    }
+    const onTouchMove = (event: TouchEvent) => {
+      if (!twoFinger) return
+      const fingers = fingerTouches(event)
+      const [a, b] = fingers
+      const control = controls.current
+      if (fingers.length !== 2 || !a || !b || !control?.enabled) return
+      event.preventDefault()
+      const step = twoFinger({ x: a.clientX, y: a.clientY }, { x: b.clientX, y: b.clientY })
+      if (step.mode === 'pending') return
+      applyMapStep(control, step, (a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2)
+    }
+    const onTouchEnd = (event: TouchEvent) => {
+      if (fingerTouches(event).length !== 2) twoFinger = null
+    }
+
+    // Safari trackpad pinch and twist. Touch screens fire these too; the touch listener
+    // above already handles them there, so only the page's own zoom is suppressed.
+    type AppleGestureEvent = Event & {
+      scale?: number
+      rotation?: number
+      clientX?: number
+      clientY?: number
+    }
+    let lastGesture: {
+      scale: number
+      rotation: number
+      twist: ReturnType<typeof createTwistGate>
+    } | null = null
+    const onGestureStart = (event: Event) => {
+      const gesture = event as AppleGestureEvent
+      if (!inNavigationSurface(event.target)) return
+      event.preventDefault()
+      lastGesture = {
+        scale: gesture.scale ?? 1,
+        rotation: gesture.rotation ?? 0,
+        twist: createTwistGate(),
+      }
+    }
+    const onGestureChange = (event: Event) => {
+      const gesture = event as AppleGestureEvent
+      const control = inNavigationSurface(event.target)
+      if (!(control && lastGesture)) return
+      event.preventDefault()
+      if (twoFinger) return
+      const scale = gesture.scale ?? 1
+      const rotation = gesture.rotation ?? 0
+      const rect = gl.domElement.getBoundingClientRect()
+      applyMapStep(
+        control,
+        {
+          scale: scale / (lastGesture.scale || 1),
+          rotation: lastGesture.twist(((rotation - lastGesture.rotation) * Math.PI) / 180),
+        },
+        gesture.clientX ?? rect.x + rect.width / 2,
+        gesture.clientY ?? rect.y + rect.height / 2,
+      )
+      lastGesture.scale = scale
+      lastGesture.rotation = rotation
+    }
+    const onGestureEnd = () => {
+      lastGesture = null
     }
 
     const onPointerUp = (event: PointerEvent) => {
@@ -1316,7 +1523,14 @@ export const CustomCameraControls = ({
     window.addEventListener('pointerup', onPointerUp, true)
     window.addEventListener('pointercancel', onPointerUp, true)
     window.addEventListener('blur', onBlur)
-    gl.domElement.addEventListener('wheel', onWheel, { capture: true, passive: true })
+    document.addEventListener('wheel', onWheel, { capture: true, passive: false })
+    document.addEventListener('touchstart', onTouchStart, { capture: true, passive: true })
+    document.addEventListener('touchmove', onTouchMove, { capture: true, passive: false })
+    document.addEventListener('touchend', onTouchEnd, { capture: true, passive: true })
+    document.addEventListener('touchcancel', onTouchEnd, { capture: true, passive: true })
+    document.addEventListener('gesturestart', onGestureStart, { capture: true, passive: false })
+    document.addEventListener('gesturechange', onGestureChange, { capture: true, passive: false })
+    document.addEventListener('gestureend', onGestureEnd, { capture: true })
     updateConfig()
 
     return () => {
@@ -1326,7 +1540,14 @@ export const CustomCameraControls = ({
       window.removeEventListener('pointerup', onPointerUp, true)
       window.removeEventListener('pointercancel', onPointerUp, true)
       window.removeEventListener('blur', onBlur)
-      gl.domElement.removeEventListener('wheel', onWheel, true)
+      document.removeEventListener('wheel', onWheel, true)
+      document.removeEventListener('touchstart', onTouchStart, true)
+      document.removeEventListener('touchmove', onTouchMove, true)
+      document.removeEventListener('touchend', onTouchEnd, true)
+      document.removeEventListener('touchcancel', onTouchEnd, true)
+      document.removeEventListener('gesturestart', onGestureStart, true)
+      document.removeEventListener('gesturechange', onGestureChange, true)
+      document.removeEventListener('gestureend', onGestureEnd, true)
       clearKeyboardPanKeys(keyboardPanKeys.current)
       clearNavigationCursor()
       cameraDraggingLifecycle.end()
@@ -1708,6 +1929,12 @@ export const CustomCameraControls = ({
   // target on (infinity dolly), so the eye goes right up to a window's trim
   // or through a doorway rather than stopping short of the orbit's pivot.
   // Preset capture frames a single small subtree and orbits it closer still.
+  // A finger pinch covers far more distance per gesture than a wheel notch; on a touch
+  // screen (iPad, phone) the full-speed dolly overshoots, so it is eased.
+  const touchDollySpeed =
+    typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
+      ? TOUCH_DOLLY_SPEED
+      : 1
   const isPresetCapture = captureMode.mode === 'preset'
   const minDistance = isPresetCapture ? 0.25 : 0.5
   // Over modeled or mapped surroundings (a neighbourhood instead of the
@@ -1722,6 +1949,7 @@ export const CustomCameraControls = ({
   return (
     <CameraControls
       azimuthRotateSpeed={ORBIT_ROTATE_SPEED}
+      dollySpeed={touchDollySpeed}
       dollyToCursor
       makeDefault
       maxDistance={maxDistance}
