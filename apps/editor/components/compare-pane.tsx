@@ -17,7 +17,7 @@ import type { CameraControlsImpl } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box3, BoxGeometry, EdgesGeometry, type OrthographicCamera, Vector3 } from 'three'
-import { followTourPose, TourControls, tour } from '@/components/compare-tour'
+import { EnterOnClick, followTourPose, TourControls, tour } from '@/components/compare-tour'
 import { EmbedCameraControls } from '@/components/embed-camera-controls'
 import {
   type Bounds,
@@ -27,6 +27,7 @@ import {
   type PaneHighlights,
   type PaneMessage,
   type PaneRole,
+  type TourPlace,
   type ViewState,
 } from '@/lib/compare-messages'
 
@@ -79,6 +80,7 @@ export function ComparePane({
   const [touring, setTouring] = useState(false)
   const appliedPlan = useRef<string | null>(null)
   const changedBounds = useRef<Bounds | null>(null)
+  const startPlace = useRef<TourPlace | null>(null)
 
   useEffect(() => {
     useScene.getState().unloadScene()
@@ -131,7 +133,7 @@ export function ComparePane({
       appliedPlan.current = JSON.stringify(message.plan)
       markFollowed()
       window.dispatchEvent(new CustomEvent(FLOORPLAN_VIEW_SET_EVENT, { detail: message.plan }))
-    } else if (message.type === 'view') applyView(message.view, setStage, setTouring)
+    } else if (message.type === 'view') applyView(message.view, setStage, setTouring, startPlace)
   })
 
   const planCss = useMemo(() => planHighlightCss(highlights, role), [highlights, role])
@@ -164,8 +166,10 @@ export function ComparePane({
                 levelId={focusLevelId}
                 onExit={exitTour}
                 onMoving={markInput}
+                place={startPlace.current}
               />
             )}
+            {!touring && stage === '3d' && sceneReady && <EnterOnClick onEnter={enterTour} />}
             <EmbedCameraControls sceneReady={sceneReady} selectable={false} />
             <CameraLink />
             <HighlightBoxes
@@ -182,17 +186,23 @@ export function ComparePane({
 }
 
 const exitTour = () => post({ source: 'pascal-pane', type: 'exit-tour' })
+const enterTour = (point: [number, number, number]) =>
+  post({ source: 'pascal-pane', type: 'enter-tour', point })
 
 function applyView(
   view: Partial<ViewState>,
   setStage: (stage: '3d' | '2d') => void,
   setTouring: (touring: boolean) => void,
+  startPlace: { current: TourPlace | null },
 ) {
   const viewer = useViewer.getState()
   if (view.stage) setStage(view.stage)
-  if (view.tour !== undefined) setTouring(view.tour)
-  else if (tour.active) {
-    if (view.levelId) tour.goToLevel?.(view.levelId)
+  if (view.tour !== undefined) {
+    startPlace.current = view.place ?? null
+    setTouring(view.tour)
+  } else if (tour.active) {
+    if (view.place) tour.goTo?.(view.place)
+    else if (view.levelId) tour.goToLevel?.(view.levelId)
     return
   }
   if (view.wallMode) viewer.setWallMode(view.wallMode)

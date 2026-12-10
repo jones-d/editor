@@ -19,7 +19,7 @@ export type CompareHighlights = {
   focusLevelId: string | null
 }
 
-export type CompareLevel = { id: string; name: string }
+export type CompareLevel = { id: string; name: string; rooms: { id: string; name: string }[] }
 
 /** The storeys people stand on, lowest first. */
 export function levelsOf(graph: LooseGraph): CompareLevel[] {
@@ -32,7 +32,14 @@ export function levelsOf(graph: LooseGraph): CompareLevel[] {
         node.type === 'level' && (node.metadata as { role?: string } | undefined)?.role !== 'roof',
     )
     .sort((a, b) => elevation(a) - elevation(b))
-    .map((node) => ({ id: node.id as string, name: (node.name as string) || 'Floor' }))
+    .map((level) => ({
+      id: level.id as string,
+      name: (level.name as string) || 'Floor',
+      rooms: Object.values(graph.nodes)
+        .filter((node) => node.type === 'zone' && node.parentId === level.id)
+        .map((node) => ({ id: node.id as string, name: (node.name as string) || 'Room' }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    }))
 }
 
 function levelOf(graph: LooseGraph, nodeId: string): string | null {

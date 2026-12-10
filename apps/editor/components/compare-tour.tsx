@@ -1,7 +1,7 @@
 'use client'
 
 import { sceneRegistry, useScene } from '@pascal-app/core'
-import { setSurfaceRaycastLayers } from '@pascal-app/viewer'
+import { setSurfaceRaycastLayers, useViewer } from '@pascal-app/viewer'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -18,7 +18,7 @@ import {
   Vector2,
   Vector3,
 } from 'three'
-import type { Bounds, CameraPose } from '@/lib/compare-messages'
+import type { Bounds, CameraPose, TourPlace, Vec3 } from '@/lib/compare-messages'
 
 const EYE_HEIGHT = 1.55
 const TOUR_FOV = 72
@@ -60,6 +60,7 @@ export const tour = {
   pitch: 0,
   glide: null as Glide | null,
   goToLevel: null as ((levelId: string) => void) | null,
+  goTo: null as ((place: TourPlace) => void) | null,
 }
 
 const euler = new Euler(0, 0, 0, 'YXZ')
@@ -135,7 +136,7 @@ function floorUnder(scene: Object3D, x: number, y: number, z: number, rise = CLI
   return y
 }
 
-type Room = { outline: [number, number][]; area: number; centre: Vector3 }
+type Room = { id: string; outline: [number, number][]; area: number; centre: Vector3 }
 
 /** The storey's rooms from their drawn outlines, in world metres. */
 function roomsOn(levelId: string): Room[] {
@@ -148,7 +149,7 @@ function roomsOn(levelId: string): Room[] {
   >
   const rooms: Room[] = []
   const corner = new Vector3()
-  for (const node of Object.values(nodes)) {
+  for (const [id, node] of Object.entries(nodes)) {
     if (node.type !== 'zone' || node.parentId !== levelId || !node.polygon) continue
     const outline = node.polygon.map(([x, z]) => {
       level.localToWorld(corner.set(x, 0, z))
@@ -166,6 +167,7 @@ function roomsOn(levelId: string): Room[] {
     })
     if (Math.abs(doubled) < 1e-6) continue
     rooms.push({
+      id,
       outline,
       area: Math.abs(doubled) / 2,
       centre: new Vector3(cx / (3 * doubled), 0, cz / (3 * doubled)),
@@ -211,6 +213,35 @@ function standingPointFacing(scene: Object3D, levelId: string, focus: Vector3): 
   return stand.setY(floorUnder(scene, stand.x, focus.y, stand.z, STEP_UP_M))
 }
 
+const storeys = () =>
+  Object.entries(
+    useScene.getState().nodes as Record<string, { type: string; metadata?: { role?: string } }>,
+  )
+    .filter(([, node]) => node.type === 'level' && node.metadata?.role !== 'roof')
+    .map(([id]) => id)
+
+const baseOf = (levelId: string) =>
+  sceneRegistry.nodes.get(levelId)?.getWorldPosition(new Vector3()).y ?? 0
+
+/** A point inside the room to stand on: its middle, or for an L-shape the nearest spot that is. */
+function roomStandingPoint(scene: Object3D, levelId: string, room: Room): Vector3 {
+  const spot =
+    [
+      room.centre,
+      ...room.outline.map(([x, z]) => new Vector3(x, 0, z).lerp(room.centre, 0.6)),
+    ].find((candidate) => inRoom(room, candidate.x, candidate.z)) ?? room.centre
+  return spot.clone().setY(floorUnder(scene, spot.x, baseOf(levelId), spot.z, STEP_UP_M))
+}
+
+function placeOf(scene: Object3D, place: TourPlace): Vector3 | null {
+  if ('point' in place) return new Vector3(...place.point)
+  const levelId = (useScene.getState().nodes as Record<string, { parentId?: string } | undefined>)[
+    place.roomId
+  ]?.parentId
+  const room = levelId && roomsOn(levelId).find((candidate) => candidate.id === place.roomId)
+  return levelId && room ? roomStandingPoint(scene, levelId, room) : null
+}
+
 function glideTo(to: Vector3, yawTo = tour.yaw, own = true) {
   const distance = tour.position.distanceTo(to)
   tour.glide = {
@@ -231,9 +262,12 @@ function glideTo(to: Vector3, yawTo = tour.yaw, own = true) {
 export function TourControls({
   levelId,
   focus,
+  place,
   onMoving,
   onExit,
 }: {
+  /** Where the person asked to start, which wins over the changes. */
+  place: TourPlace | null
   /** The storey to start on. */
   levelId: string | null
   /** What to start beside and facing: the changes. */
@@ -245,12 +279,14 @@ export function TourControls({
   const scene = useThree((state) => state.scene)
   const canvas = useThree((state) => state.gl.domElement)
   const [target, setTarget] = useState<Vector3 | null>(null)
-  const start = useRef({ levelId, focus })
+  const start = useRef({ levelId, focus, place })
 
   useEffect(() => {
     const fov = camera.fov
     camera.fov = TOUR_FOV
     camera.updateProjectionMatrix()
+    const heading = camera.getWorldDirection(new Vector3())
+    tour.yaw = Math.atan2(-heading.x, -heading.z)
 
     const lowest = () => {
       const nodes = useScene.getState().nodes as Record<
@@ -265,9 +301,11 @@ export function TourControls({
       }
       return best
     }
-    const { levelId: startLevel, focus: startFocus } = start.current
-    const stand = (startLevel && levelStandingPoint(scene, startLevel)) || lowest() || new Vector3()
-    if (startFocus && startLevel) {
+    const { levelId: startLevel, focus: startFocus, place: startPlace } = start.current
+    const asked = startPlace && placeOf(scene, startPlace)
+    const stand =
+      asked || (startLevel && levelStandingPoint(scene, startLevel)) || lowest() || new Vector3()
+    if (!asked && startFocus && startLevel) {
       const centre = new Vector3(
         (startFocus.min[0] + startFocus.max[0]) / 2,
         stand.y,
@@ -283,6 +321,10 @@ export function TourControls({
     tour.active = true
     tour.goToLevel = (id) => {
       const point = levelStandingPoint(scene, id)
+      if (point) glideTo(point, tour.yaw, false)
+    }
+    tour.goTo = (next) => {
+      const point = placeOf(scene, next)
       if (point) glideTo(point, tour.yaw, false)
     }
 
@@ -382,6 +424,7 @@ export function TourControls({
       canvas.style.cursor = ''
       tour.active = false
       tour.goToLevel = null
+      tour.goTo = null
       tour.glide = null
       camera.fov = fov
       camera.updateProjectionMatrix()
@@ -420,4 +463,72 @@ export function TourControls({
       <meshBasicMaterial color="#ffffff" depthTest={false} opacity={0.85} transparent />
     </mesh>
   )
+}
+
+/**
+ * In the 3D view, a click on the house (not a drag, which orbits) asks to walk from that room:
+ * the spot clicked when it is floor, else the middle of the room under it.
+ */
+export function EnterOnClick({ onEnter }: { onEnter: (point: Vec3) => void }) {
+  const camera = useThree((state) => state.camera)
+  const scene = useThree((state) => state.scene)
+  const canvas = useThree((state) => state.gl.domElement)
+
+  useEffect(() => {
+    const pointer = new Vector2()
+    let press: { x: number; y: number; at: number } | null = null
+    const onDown = (event: PointerEvent) => {
+      press =
+        event.button === 0 ? { x: event.clientX, y: event.clientY, at: event.timeStamp } : null
+    }
+    const onUp = (event: PointerEvent) => {
+      const down = press
+      press = null
+      if (!down || event.timeStamp - down.at > 400) return
+      if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > CLICK_SLOP_PX) return
+      const rect = canvas.getBoundingClientRect()
+      pointer.set(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1,
+      )
+      raycaster.setFromCamera(pointer, camera)
+      raycaster.far = 400
+      const owners = nodeOwners()
+      // With one storey chosen, those above are hidden but still catch the ray: look under them.
+      const chosen = useViewer.getState().selection.levelId
+      const bases = storeys()
+        .map(baseOf)
+        .sort((a, b) => a - b)
+      const ceiling = chosen ? (bases.find((base) => base > baseOf(chosen)) ?? Infinity) : Infinity
+      let surface: Surface | null = null
+      for (const hit of raycaster.intersectObjects(scene.children, true)) {
+        if (hit.point.y > ceiling - 0.2) continue
+        surface = surfaceOf(hit, owners)
+        if (surface) break
+      }
+      if (!surface) return
+      const { x, y, z } = surface.point
+      // Otherwise the storey clicked into is the highest one with its floor at or below the point.
+      const levelId =
+        chosen ??
+        storeys()
+          .filter((id) => baseOf(id) <= y + 0.05)
+          .sort((a, b) => baseOf(b) - baseOf(a))
+          .find((id) => roomsOn(id).some((room) => inRoom(room, x, z)))
+      const room = levelId && roomsOn(levelId).find((candidate) => inRoom(candidate, x, z))
+      if (!levelId || !room) return
+      const stand = walkable(surface)
+        ? new Vector3(x, floorUnder(scene, x, baseOf(levelId), z, STEP_UP_M), z)
+        : roomStandingPoint(scene, levelId, room)
+      onEnter(stand.toArray() as Vec3)
+    }
+    canvas.addEventListener('pointerdown', onDown)
+    canvas.addEventListener('pointerup', onUp)
+    return () => {
+      canvas.removeEventListener('pointerdown', onDown)
+      canvas.removeEventListener('pointerup', onUp)
+    }
+  }, [camera, scene, canvas, onEnter])
+
+  return null
 }

@@ -18,7 +18,11 @@ export type ViewState = {
   stage: '3d' | '2d'
   /** The walk-through: drag to look, click to move. While it is on, `levelId` is where to stand. */
   tour: boolean
+  /** Where the walk-through starts, or goes next. */
+  place: TourPlace | null
 }
+
+export type TourPlace = { roomId: string } | { point: Vec3 }
 
 export type PlanView = {
   viewBox: { x: number; y: number; width: number; height: number }
@@ -40,6 +44,8 @@ export type PaneMessage =
   | { source: 'pascal-pane'; type: 'ready' }
   | { source: 'pascal-pane'; type: 'camera'; pose: CameraPose }
   | { source: 'pascal-pane'; type: 'exit-tour' }
+  /** A click on the house in 3D: walk from there. */
+  | { source: 'pascal-pane'; type: 'enter-tour'; point: Vec3 }
   | { source: 'pascal-pane'; type: 'plan'; plan: PlanView }
   | { source: 'pascal-pane'; type: 'bounds'; bounds: Record<string, Bounds> }
 

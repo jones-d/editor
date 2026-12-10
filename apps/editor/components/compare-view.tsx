@@ -10,6 +10,7 @@ import {
   type HostMessage,
   type PaneHighlights,
   type PaneMessage,
+  type TourPlace,
   type ViewState,
 } from '@/lib/compare-messages'
 import type { CompareHighlights, CompareLevel } from '@/lib/compare-server'
@@ -61,7 +62,7 @@ export function CompareView({
   const [listOpen, setListOpen] = useState(true)
   const [levelId, setLevelId] = useState(highlights.focusLevelId)
   const view = useRef<ViewState>(null!)
-  view.current = { stage, tour, levelId, wallMode: tour ? 'up' : 'cutaway' }
+  view.current = { stage, tour, levelId, wallMode: tour ? 'up' : 'cutaway', place: null }
   const [reload, setReload] = useState(0)
   const lastEvent = useRef<Record<string, number>>({})
   const { id: beforeId, version: beforeVersion } = before
@@ -103,6 +104,9 @@ export function CompareView({
           break
         case 'exit-tour':
           setTourRef.current(false)
+          break
+        case 'enter-tour':
+          setTourRef.current(true, { point: message.point })
           break
         case 'bounds':
           if (fromBefore) {
@@ -148,9 +152,9 @@ export function CompareView({
     send(beforeFrame.current, message)
     send(afterFrame.current, message)
   }
-  const setTour = (on: boolean) => {
+  const setTour = (on: boolean, place: TourPlace | null = null) => {
     if (on) {
-      sendView({ stage: '3d', tour: true, wallMode: 'up' })
+      sendView({ stage: '3d', tour: true, wallMode: 'up', place })
       setStageState('3d')
       ;(layout === 'toggle' && !showAfter ? beforeFrame : afterFrame).current?.focus()
     } else sendView({ tour: false, wallMode: 'cutaway', levelId })
@@ -260,6 +264,30 @@ export function CompareView({
             </button>
           )}
         </div>
+        <select
+          aria-label="Go to a room"
+          className="max-w-36 rounded-lg border border-border bg-transparent px-2 py-1.5 font-medium text-xs"
+          onChange={(event) => {
+            const place = { roomId: event.target.value }
+            if (tour) sendView({ place })
+            else setTour(true, place)
+          }}
+          title="Walk through the house starting in this room"
+          value=""
+        >
+          <option disabled value="">
+            Go to a room…
+          </option>
+          {levels.map((level) => (
+            <optgroup key={level.id} label={level.name}>
+              {level.rooms.map((room) => (
+                <option key={room.id} value={room.id}>
+                  {room.name}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
         <button
           aria-pressed={listOpen}
           className={cn(BUTTON, 'border border-border')}
