@@ -62,6 +62,7 @@ import {
   syncKeyboardPanMotion,
 } from '../../lib/keyboard-pan'
 import { createTwistGate, createTwoFingerTracker, dollyDeltaForScale } from '../../lib/map-gestures'
+import { installNavDebug } from '../../lib/nav-debug'
 import {
   diveFloorY,
   MAX_ORBIT_POLAR_ANGLE,
@@ -1293,6 +1294,7 @@ export const CustomCameraControls = ({
     const trackpadNavigation = isApplePlatform(
       typeof navigator === 'undefined' ? undefined : navigator,
     )
+    installNavDebug()
     const classifyWheel = createWheelClassifier(
       readWheelPreference(typeof window === 'undefined' ? undefined : window.localStorage),
     )
@@ -1319,6 +1321,12 @@ export const CustomCameraControls = ({
             timeStamp: event.timeStamp,
           })
         : 'mouse-wheel'
+
+      window.__pascalNavDebug?.('orbit:wheel', {
+        gesture,
+        enabled: control ? control.enabled : 'no-controls',
+        firstPerson: useEditor.getState().isFirstPersonMode,
+      })
 
       beginLocalCameraInteraction()
       cameraDraggingLifecycle.scheduleEnd()

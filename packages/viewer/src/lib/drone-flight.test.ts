@@ -5,10 +5,13 @@ import {
   DRONE_RUN_MULTIPLIER,
   DRONE_SLOW_MULTIPLIER,
   DRONE_SPEED,
+  dollyDrone,
+  isZoomWheel,
   readDroneInput,
   seedDroneLook,
   stepDroneFlight,
   turnFirstPersonLook,
+  wheelDollyMetres,
 } from './drone-flight'
 
 function fly(held: string[], seconds: number, look = { yaw: 0, pitch: 0 }) {
@@ -79,5 +82,26 @@ describe('drone flight', () => {
     turnFirstPersonLook(look, 0, -100_000)
     expect(look.pitch).toBeLessThan(Math.PI / 2)
     expect(look.pitch).toBeGreaterThan(Math.PI / 2 - 0.1)
+  })
+})
+
+describe('trackpad and wheel in drone flight', () => {
+  test('a pinch-out flies forward along the view, a pinch-in backs away', () => {
+    const camera = new Object3D()
+    dollyDrone(camera, { yaw: 0, pitch: 0 }, wheelDollyMetres({ deltaY: -10, ctrlKey: true }))
+    expect(camera.position.z).toBeCloseTo(-0.6)
+    dollyDrone(camera, { yaw: 0, pitch: 0 }, wheelDollyMetres({ deltaY: 10, ctrlKey: true }))
+    expect(camera.position.z).toBeCloseTo(0)
+  })
+
+  test('one event cannot leap', () => {
+    expect(wheelDollyMetres({ deltaY: -5000, ctrlKey: false })).toBe(3)
+  })
+
+  test('a two-finger scroll looks; a pinch and a wheel notch zoom', () => {
+    expect(isZoomWheel({ deltaX: 3, deltaY: 7, deltaMode: 0, ctrlKey: false })).toBe(false)
+    expect(isZoomWheel({ deltaX: 0, deltaY: 4, deltaMode: 0, ctrlKey: false })).toBe(false)
+    expect(isZoomWheel({ deltaX: 0, deltaY: 4, deltaMode: 0, ctrlKey: true })).toBe(true)
+    expect(isZoomWheel({ deltaX: 0, deltaY: 100, deltaMode: 0, ctrlKey: false })).toBe(true)
   })
 })

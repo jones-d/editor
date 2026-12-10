@@ -73,9 +73,12 @@ import {
   createDroneInput,
   DRONE_SLOW_MULTIPLIER,
   type DroneLook,
+  dollyDrone,
+  isZoomWheel,
   seedDroneLook,
   stepDroneFlight,
   turnFirstPersonLook,
+  wheelDollyMetres,
 } from '../../lib/drone-flight'
 import { setSurfaceRaycastLayers } from '../../lib/layers'
 import { isTypingTarget } from '../../lib/typing-target'
@@ -177,6 +180,10 @@ function focusFirstPersonCanvas(canvas: HTMLCanvasElement) {
 const cameraOffset = new Vector3()
 const cameraEuler = new Euler(0, 0, 0, 'YXZ')
 const droneInput = createDroneInput()
+/** Look per pixel of two-finger scroll, against a pointer-locked mouse pixel. */
+const TRACKPAD_LOOK_SCALE = 0.6
+/** Metres flown per e-fold of a Safari trackpad pinch. */
+const PINCH_DOLLY_METRES = 8
 const standClearanceRaycaster = new Raycaster()
 const standClearanceUp = new Vector3(0, 1, 0)
 const centerScreenPoint = new Vector2(0, 0)
@@ -1530,6 +1537,46 @@ function LiveWalkthroughSession({
       }
     }
 
+    // Trackpad and wheel, with or without pointer lock (Safari may refuse the lock): a
+    // two-finger scroll looks around, a pinch or a mouse wheel flies the drone along its view.
+    const overView = (target: EventTarget | null) =>
+      document.pointerLockElement === canvas ||
+      (target instanceof Node && (canvas.parentElement ?? canvas).contains(target))
+    const isDrone = () => useViewer.getState().walkthroughMovement === 'drone'
+    const handleWheel = (event: WheelEvent) => {
+      if (!overView(event.target) || hostRef.current.paused) return
+      event.preventDefault()
+      ;(
+        window as Window & { __pascalNavDebug?: (s: string, d: object) => void }
+      ).__pascalNavDebug?.('walkthrough:wheel', { zoom: isZoomWheel(event), drone: isDrone() })
+      if (isZoomWheel(event)) {
+        if (isDrone()) dollyDrone(camera, lookRef.current, wheelDollyMetres(event))
+        return
+      }
+      turnFirstPersonLook(lookRef.current, event.deltaX, event.deltaY, TRACKPAD_LOOK_SCALE)
+    }
+    // Safari reports a trackpad pinch as gesture events, not as ctrl+wheel.
+    let gestureScale = 1
+    const handleGestureStart = (event: Event) => {
+      if (!overView(event.target)) return
+      event.preventDefault()
+      gestureScale = 1
+    }
+    const handleGestureChange = (event: Event) => {
+      if (!overView(event.target) || hostRef.current.paused) return
+      event.preventDefault()
+      const scale = (event as Event & { scale?: number }).scale
+      if (!scale || scale <= 0) return
+      if (isDrone()) {
+        dollyDrone(camera, lookRef.current, Math.log(scale / gestureScale) * PINCH_DOLLY_METRES)
+      }
+      gestureScale = scale
+    }
+    const wheelOptions = { capture: true, passive: false } as const
+    document.addEventListener('wheel', handleWheel, wheelOptions)
+    document.addEventListener('gesturestart', handleGestureStart, wheelOptions)
+    document.addEventListener('gesturechange', handleGestureChange, wheelOptions)
+
     handlePointerLockChange()
     document.addEventListener('mousemove', handleMouseMove)
     document.addEventListener('click', handleClick)
@@ -1537,6 +1584,9 @@ function LiveWalkthroughSession({
     document.addEventListener('pointerlockchange', handlePointerLockChange)
 
     return () => {
+      document.removeEventListener('wheel', handleWheel, wheelOptions)
+      document.removeEventListener('gesturestart', handleGestureStart, wheelOptions)
+      document.removeEventListener('gesturechange', handleGestureChange, wheelOptions)
       document.removeEventListener('mousemove', handleMouseMove)
       document.removeEventListener('click', handleClick)
       document.removeEventListener('mousedown', handleMouseDown, true)
@@ -1546,7 +1596,7 @@ function LiveWalkthroughSession({
         document.exitPointerLock()
       }
     }
-  }, [exit, gl, touch])
+  }, [camera, exit, gl, touch])
 
   useEffect(() => {
     const canvas = gl.domElement

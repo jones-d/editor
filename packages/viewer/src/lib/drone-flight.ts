@@ -153,3 +153,31 @@ export function stepDroneFlight(
   camera.position.addScaledVector(velocity, step)
   camera.updateMatrixWorld(true)
 }
+
+/**
+ * Moves the drone `metres` along its view direction (negative backs away): the trackpad pinch and
+ * the mouse wheel, which fly without a held key.
+ */
+export function dollyDrone(camera: Object3D, look: DroneLook, metres: number) {
+  flightEuler.set(look.pitch, look.yaw, 0, 'YXZ')
+  flightForward.set(0, 0, -1).applyEuler(flightEuler)
+  camera.position.addScaledVector(flightForward, metres)
+  camera.updateMatrixWorld(true)
+}
+
+/** Metres the drone flies for a wheel event read as a zoom: a pinch (ctrl) or a mouse wheel notch. */
+export function wheelDollyMetres(event: { deltaY: number; ctrlKey: boolean }): number {
+  const perUnit = event.ctrlKey ? 0.06 : 0.012
+  return Math.max(-3, Math.min(3, -event.deltaY * perUnit))
+}
+
+/** A wheel event that zooms (pinch, or a mouse wheel's vertical-only notches) and not a two-finger scroll. */
+export function isZoomWheel(event: {
+  deltaX: number
+  deltaY: number
+  deltaMode: number
+  ctrlKey: boolean
+}): boolean {
+  if (event.ctrlKey || event.deltaMode !== 0) return true
+  return event.deltaX === 0 && Math.abs(event.deltaY) >= 50 && Number.isInteger(event.deltaY)
+}
