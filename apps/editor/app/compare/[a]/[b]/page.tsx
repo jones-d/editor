@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { CompareView } from '@/components/compare-view'
-import { compareGraphs, loadCompareSide } from '@/lib/compare-server'
+import { compareGraphs, levelsOf, loadCompareSide } from '@/lib/compare-server'
 import { getVariantStore, parseVersion } from '@/lib/variants-server'
 
 export const dynamic = 'force-dynamic'
@@ -35,6 +35,7 @@ export default async function ComparePage({
       conflicts={(variant?.conflicts ?? []).map((conflict) => conflict.message)}
       editHref={after.isBaseline ? `/project/${after.id}` : `/project/${after.id}?edit=1`}
       highlights={highlights}
+      levels={levelsOf(after.graph)}
     />
   )
 }

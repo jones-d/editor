@@ -5,7 +5,7 @@ export type Bounds = { min: Vec3; max: Vec3 }
 
 export type CameraPose = {
   position: Vec3
-  /** Orbit target; absent while walking, when `quaternion` carries the heading. */
+  /** Orbit target; absent on the walk-through, when `quaternion` carries the heading. */
   target?: Vec3
   quaternion: [number, number, number, number]
   zoom: number
@@ -16,6 +16,8 @@ export type ViewState = {
   wallMode: 'up' | 'cutaway' | 'down' | 'translucent'
   levelId: string | null
   stage: '3d' | '2d'
+  /** The walk-through: drag to look, click to move. While it is on, `levelId` is where to stand. */
+  tour: boolean
 }
 
 export type PlanView = {
@@ -37,7 +39,7 @@ export type PaneHighlights = {
 export type PaneMessage =
   | { source: 'pascal-pane'; type: 'ready' }
   | { source: 'pascal-pane'; type: 'camera'; pose: CameraPose }
-  | { source: 'pascal-pane'; type: 'walking'; walking: boolean }
+  | { source: 'pascal-pane'; type: 'exit-tour' }
   | { source: 'pascal-pane'; type: 'plan'; plan: PlanView }
   | { source: 'pascal-pane'; type: 'bounds'; bounds: Record<string, Bounds> }
 
@@ -46,7 +48,6 @@ export type HostMessage =
   | { source: 'pascal-compare'; type: 'view'; view: Partial<ViewState> }
   | { source: 'pascal-compare'; type: 'plan'; plan: PlanView }
   | { source: 'pascal-compare'; type: 'highlights'; highlights: PaneHighlights }
-  | { source: 'pascal-compare'; type: 'walk' }
 
 export const HIGHLIGHT_COLORS = {
   added: '#22c55e',

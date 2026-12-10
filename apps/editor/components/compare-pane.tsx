@@ -3,9 +3,7 @@
 import { emitter, initSpatialGridSync, sceneRegistry, useScene } from '@pascal-app/core'
 import {
   applySceneGraphToEditor,
-  FirstPersonControls,
   type SceneGraph,
-  useEditor,
   useViewerFloorDisplay,
   ViewerStage,
 } from '@pascal-app/editor'
@@ -19,6 +17,7 @@ import type { CameraControlsImpl } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box3, BoxGeometry, EdgesGeometry, type OrthographicCamera, Vector3 } from 'three'
+import { followTourPose, TourControls, tour } from '@/components/compare-tour'
 import { EmbedCameraControls } from '@/components/embed-camera-controls'
 import {
   type Bounds,
@@ -77,8 +76,9 @@ export function ComparePane({
   const [sceneReady, setSceneReady] = useState(false)
   const [stage, setStage] = useState<'3d' | '2d'>('3d')
   const [highlights, setHighlights] = useState<PaneHighlights>(NO_HIGHLIGHTS)
-  const isFirstPersonMode = useEditor((s) => s.isFirstPersonMode)
+  const [touring, setTouring] = useState(false)
   const appliedPlan = useRef<string | null>(null)
+  const changedBounds = useRef<Bounds | null>(null)
 
   useEffect(() => {
     useScene.getState().unloadScene()
@@ -95,30 +95,21 @@ export function ComparePane({
 
   useViewerFloorDisplay()
 
-  // Open on the storey that holds the changes, with the storeys above it out of the way.
-  const focusLevelId = highlights.focusLevelId
+  // A chosen storey is shown with the storeys above it out of the way.
   useEffect(() => {
-    if (!loaded || !focusLevelId || !useScene.getState().nodes[focusLevelId as never]) return
-    const viewer = useViewer.getState()
     useViewer.setState({ hideLevelsAboveSelection: true })
-    viewer.setSelection({ levelId: focusLevelId as never, zoneId: null, selectedIds: [] })
-    viewer.setWallMode('cutaway')
     return () => {
       useViewer.setState({ hideLevelsAboveSelection: false })
     }
-  }, [loaded, focusLevelId])
+  }, [])
+  const focusLevelId = highlights.focusLevelId
 
-  // Walking: the viewer's walkthrough state follows the editor's first-person flag.
+  // The walk-through borrows the viewer's walkthrough display: every storey in place, walls up.
   useEffect(() => {
     const viewer = useViewer.getState()
-    if (isFirstPersonMode) viewer.setCameraMode('perspective')
-    viewer.setWalkthroughMode(isFirstPersonMode)
-  }, [isFirstPersonMode])
-  useEffect(() => () => useEditor.getState().setFirstPersonMode(false), [])
-
-  useEffect(() => {
-    post({ source: 'pascal-pane', type: 'walking', walking: isFirstPersonMode })
-  }, [isFirstPersonMode])
+    if (touring) viewer.setCameraMode('perspective')
+    viewer.setWalkthroughMode(touring)
+  }, [touring])
 
   useEffect(() => {
     const onPlan = (event: Event) => {
@@ -140,7 +131,7 @@ export function ComparePane({
       appliedPlan.current = JSON.stringify(message.plan)
       markFollowed()
       window.dispatchEvent(new CustomEvent(FLOORPLAN_VIEW_SET_EVENT, { detail: message.plan }))
-    } else if (message.type === 'view') applyView(message.view, setStage)
+    } else if (message.type === 'view') applyView(message.view, setStage, setTouring)
   })
 
   const planCss = useMemo(() => planHighlightCss(highlights, role), [highlights, role])
@@ -151,8 +142,8 @@ export function ComparePane({
       {loaded && (
         <ViewerStage
           className="absolute inset-0"
-          mode={isFirstPersonMode ? '3d' : stage}
-          modes={stage === '2d' && !isFirstPersonMode ? TWO_D_ONLY : THREE_D_ONLY}
+          mode={touring ? '3d' : stage}
+          modes={stage === '2d' && !touring ? TWO_D_ONLY : THREE_D_ONLY}
           onModeChange={() => {}}
           showCompass={false}
           showSwitcher={false}
@@ -167,10 +158,22 @@ export function ComparePane({
           >
             <SceneEnvironment />
             <InteractiveSystem />
-            {isFirstPersonMode && <FirstPersonControls />}
+            {touring && sceneReady && (
+              <TourControls
+                focus={changedBounds.current}
+                levelId={focusLevelId}
+                onExit={exitTour}
+                onMoving={markInput}
+              />
+            )}
             <EmbedCameraControls sceneReady={sceneReady} selectable={false} />
             <CameraLink />
-            <HighlightBoxes highlights={highlights} role={role} sceneReady={sceneReady} />
+            <HighlightBoxes
+              changedBounds={changedBounds}
+              highlights={highlights}
+              role={role}
+              sceneReady={sceneReady}
+            />
           </Viewer>
         </ViewerStage>
       )}
@@ -178,9 +181,20 @@ export function ComparePane({
   )
 }
 
-function applyView(view: Partial<ViewState>, setStage: (stage: '3d' | '2d') => void) {
+const exitTour = () => post({ source: 'pascal-pane', type: 'exit-tour' })
+
+function applyView(
+  view: Partial<ViewState>,
+  setStage: (stage: '3d' | '2d') => void,
+  setTouring: (touring: boolean) => void,
+) {
   const viewer = useViewer.getState()
   if (view.stage) setStage(view.stage)
+  if (view.tour !== undefined) setTouring(view.tour)
+  else if (tour.active) {
+    if (view.levelId) tour.goToLevel?.(view.levelId)
+    return
+  }
   if (view.wallMode) viewer.setWallMode(view.wallMode)
   if (view.levelId === null) viewer.resetSelection()
   // A storey that exists only on the other side cannot be shown here.
@@ -203,9 +217,6 @@ function samePose(a: CameraPose | null, b: CameraPose): boolean {
 }
 
 /**
- * Reports this pane's camera whenever it moves and applies the other pane's. A pose applied from
- * the host reads back as unchanged on the next frame, so the two never echo.
- */
 /**
  * Which pane's view is passed on. Applying a view received from the other pane changes this one's
  * too, and passing that back makes the two chase each other, so only one side leads at a time:
@@ -245,48 +256,41 @@ function CameraLink() {
   const camera = useThree((state) => state.camera)
   const controls = useThree((state) => state.controls) as CameraControlsImpl | null
   const lastPose = useRef<CameraPose | null>(null)
-  // While the other pane walks, this one has no walker of its own and is driven pose by pose.
-  const followed = useRef<CameraPose | null>(null)
+  // The orbit view to come back to: the walk-through takes the orbit controls away.
+  const orbit = useRef<CameraPose | null>(null)
   const target = useMemo(() => new Vector3(), [])
 
+  useEffect(() => {
+    const pose = orbit.current
+    if (controls && pose?.target) void controls.setLookAt(...pose.position, ...pose.target, false)
+  }, [controls])
+
   useHostMessages((message) => {
-    if (message.type === 'walk') {
-      useEditor.getState().setFirstPersonMode(true)
-      return
-    }
     if (message.type !== 'camera') return
     const { pose } = message
     markFollowed()
     lastPose.current = pose
-    if (pose.target && controls) {
-      followed.current = null
-      controls.enabled = true
+    if (!pose.target) followTourPose(pose)
+    else if (controls) {
+      orbit.current = pose
       void controls.setLookAt(...pose.position, ...pose.target, false)
       if ((camera as OrthographicCamera).isOrthographicCamera)
         void controls.zoomTo(pose.zoom, false)
-      return
     }
-    followed.current = pose
-    if (controls) controls.enabled = false
   })
 
   useFrame(() => {
-    const driven = followed.current
-    if (driven) {
-      camera.position.fromArray(driven.position)
-      camera.quaternion.fromArray(driven.quaternion)
-      camera.updateMatrixWorld()
-      return
-    }
-    const walking = useViewer.getState().walkthroughMode
     const pose: CameraPose = {
       position: camera.position.toArray() as CameraPose['position'],
       quaternion: camera.quaternion.toArray() as CameraPose['quaternion'],
       zoom: camera.zoom,
     }
-    if (!walking && controls) pose.target = controls.getTarget(target).toArray() as never
-    if (samePose(lastPose.current, pose)) return
-    if (!walking && !leads()) return
+    if (!tour.active) {
+      if (!controls) return
+      pose.target = controls.getTarget(target).toArray() as never
+      orbit.current = pose
+    }
+    if (samePose(lastPose.current, pose) || !leads()) return
     lastPose.current = pose
     post({ source: 'pascal-pane', type: 'camera', pose })
   })
@@ -314,12 +318,22 @@ function HighlightBoxes({
   highlights,
   role,
   sceneReady,
+  changedBounds,
 }: {
   highlights: PaneHighlights
   role: PaneRole
   sceneReady: boolean
+  changedBounds: { current: Bounds | null }
 }) {
   const [outlines, setOutlines] = useState<Outline[]>([])
+  // A storey other than the one that changed is shown without the changes drawn over it.
+  const elsewhere = useViewer(
+    (state) =>
+      !state.walkthroughMode &&
+      state.selection.levelId !== null &&
+      highlights.focusLevelId !== null &&
+      state.selection.levelId !== highlights.focusLevelId,
+  )
   const framed = useRef(false)
 
   useEffect(() => {
@@ -364,6 +378,13 @@ function HighlightBoxes({
         add(highlights.moved, HIGHLIGHT_COLORS.moved)
       }
       setOutlines(next)
+      if (next.length > 0) {
+        const all = new Box3()
+        for (const { bounds } of next) {
+          all.expandByPoint(new Vector3(...bounds.min)).expandByPoint(new Vector3(...bounds.max))
+        }
+        changedBounds.current = { min: all.min.toArray(), max: all.max.toArray() }
+      } else changedBounds.current = null
       if (role === 'before') post({ source: 'pascal-pane', type: 'bounds', bounds: own })
       return next
     }
@@ -384,8 +405,9 @@ function HighlightBoxes({
       })
     }, 2500)
     return () => window.clearTimeout(retry)
-  }, [highlights, role, sceneReady])
+  }, [highlights, role, sceneReady, changedBounds])
 
+  if (elsewhere) return null
   return (
     <>
       {outlines.map((outline) => (

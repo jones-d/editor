@@ -12,7 +12,7 @@ import {
   type PaneMessage,
   type ViewState,
 } from '@/lib/compare-messages'
-import type { CompareHighlights } from '@/lib/compare-server'
+import type { CompareHighlights, CompareLevel } from '@/lib/compare-server'
 import { cn } from '@/lib/utils'
 
 type Side = { id: string; version: number | null; label: string }
@@ -38,6 +38,7 @@ export function CompareView({
   highlights,
   conflicts,
   editHref,
+  levels,
 }: {
   before: Side
   after: Side
@@ -45,20 +46,22 @@ export function CompareView({
   highlights: CompareHighlights
   conflicts: string[]
   editHref: string
+  levels: CompareLevel[]
 }) {
   const router = useRouter()
   const beforeFrame = useRef<HTMLIFrameElement>(null)
   const afterFrame = useRef<HTMLIFrameElement>(null)
   const ghosts = useRef<Record<string, Bounds>>({})
-  const walker = useRef<MessageEventSource | null>(null)
   const [layout, setLayout] = useState<Layout>('side')
   const [split, setSplit] = useState(50)
   const [showAfter, setShowAfter] = useState(true)
   const [dragging, setDragging] = useState(false)
   const [stage, setStageState] = useState<ViewState['stage']>('3d')
-  const [walking, setWalking] = useState(false)
+  const [tour, setTourState] = useState(false)
   const [listOpen, setListOpen] = useState(true)
-  const [wholeHouse, setWholeHouse] = useState(false)
+  const [levelId, setLevelId] = useState(highlights.focusLevelId)
+  const view = useRef<ViewState>(null!)
+  view.current = { stage, tour, levelId, wallMode: tour ? 'up' : 'cutaway' }
   const [reload, setReload] = useState(0)
   const lastEvent = useRef<Record<string, number>>({})
   const { id: beforeId, version: beforeVersion } = before
@@ -86,6 +89,11 @@ export function CompareView({
       switch (message.type) {
         case 'ready':
           sendHighlights()
+          send(fromBefore ? beforeFrame.current : afterFrame.current, {
+            source: 'pascal-compare',
+            type: 'view',
+            view: view.current,
+          })
           break
         case 'camera':
           send(other, { source: 'pascal-compare', type: 'camera', pose: message.pose })
@@ -93,21 +101,9 @@ export function CompareView({
         case 'plan':
           send(other, { source: 'pascal-compare', type: 'plan', plan: message.plan })
           break
-        case 'walking': {
-          // Only one pane walks; the other is driven by its camera. Walls stand while walking.
-          if (message.walking) walker.current = event.source
-          else if (walker.current === event.source) walker.current = null
-          else break
-          setWalking(message.walking)
-          const walls: HostMessage = {
-            source: 'pascal-compare',
-            type: 'view',
-            view: { wallMode: message.walking ? 'up' : 'cutaway' },
-          }
-          send(beforeFrame.current, walls)
-          send(afterFrame.current, walls)
+        case 'exit-tour':
+          setTourRef.current(false)
           break
-        }
         case 'bounds':
           if (fromBefore) {
             ghosts.current = message.bounds
@@ -147,11 +143,29 @@ export function CompareView({
     }
   }, [beforeId, beforeVersion, afterId, afterVersion, router])
 
-  const setStage = (stage: ViewState['stage']) => {
-    const message: HostMessage = { source: 'pascal-compare', type: 'view', view: { stage } }
+  const sendView = (change: Partial<ViewState>) => {
+    const message: HostMessage = { source: 'pascal-compare', type: 'view', view: change }
     send(beforeFrame.current, message)
     send(afterFrame.current, message)
-    setStageState(stage)
+  }
+  const setTour = (on: boolean) => {
+    if (on) {
+      sendView({ stage: '3d', tour: true, wallMode: 'up' })
+      setStageState('3d')
+      ;(layout === 'toggle' && !showAfter ? beforeFrame : afterFrame).current?.focus()
+    } else sendView({ tour: false, wallMode: 'cutaway', levelId })
+    setTourState(on)
+  }
+  const setTourRef = useRef(setTour)
+  setTourRef.current = setTour
+  const setStage = (next: ViewState['stage']) => {
+    if (tour) setTour(false)
+    sendView({ stage: next })
+    setStageState(next)
+  }
+  const setLevel = (next: string | null) => {
+    sendView({ levelId: next })
+    if (!tour || next) setLevelId(next)
   }
 
   const onSliderMove = (event: PointerEvent<HTMLDivElement>) => {
@@ -192,7 +206,7 @@ export function CompareView({
         </div>
         <div className="flex items-center gap-0.5 rounded-lg border border-border p-0.5">
           <button
-            aria-pressed={stage === '3d' && !walking}
+            aria-pressed={stage === '3d' && !tour}
             className={BUTTON}
             onClick={() => setStage('3d')}
             type="button"
@@ -200,7 +214,7 @@ export function CompareView({
             3D
           </button>
           <button
-            aria-pressed={stage === '2d'}
+            aria-pressed={stage === '2d' && !tour}
             className={BUTTON}
             onClick={() => setStage('2d')}
             type="button"
@@ -208,41 +222,44 @@ export function CompareView({
             Plan
           </button>
           <button
-            aria-pressed={walking}
+            aria-pressed={tour}
             className={BUTTON}
-            onClick={() => {
-              setStage('3d')
-              const walker = layout === 'toggle' && !showAfter ? beforeFrame : afterFrame
-              send(walker.current, { source: 'pascal-compare', type: 'walk' })
-              walker.current?.focus()
-            }}
-            title="Walk through the house; click the view to look around, Esc to stop"
+            onClick={() => setTour(!tour)}
+            title="Walk through the house: drag to look around, click where you want to stand"
             type="button"
           >
             Walk
           </button>
         </div>
-        {highlights.focusLevelId && (
-          <button
-            aria-pressed={wholeHouse}
-            className={cn(BUTTON, 'border border-border')}
-            onClick={() => {
-              const levelId = wholeHouse ? highlights.focusLevelId : null
-              const message: HostMessage = {
-                source: 'pascal-compare',
-                type: 'view',
-                view: { levelId },
+        <div className="flex items-center gap-0.5 rounded-lg border border-border p-0.5">
+          {levels.map((level) => (
+            <button
+              aria-pressed={!tour && levelId === level.id}
+              className={BUTTON}
+              key={level.id}
+              onClick={() => setLevel(level.id)}
+              title={
+                tour
+                  ? `Go to the ${level.name.toLowerCase()}`
+                  : `Show the ${level.name.toLowerCase()}`
               }
-              send(beforeFrame.current, message)
-              send(afterFrame.current, message)
-              setWholeHouse(!wholeHouse)
-            }}
-            title="Show every storey and the roof, or only the storey that changed"
-            type="button"
-          >
-            Whole house
-          </button>
-        )}
+              type="button"
+            >
+              {level.name}
+            </button>
+          ))}
+          {!tour && (
+            <button
+              aria-pressed={levelId === null}
+              className={BUTTON}
+              onClick={() => setLevel(null)}
+              title="Show every storey and the roof"
+              type="button"
+            >
+              Whole house
+            </button>
+          )}
+        </div>
         <button
           aria-pressed={listOpen}
           className={cn(BUTTON, 'border border-border')}
@@ -258,7 +275,7 @@ export function CompareView({
         </button>
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         <div
           className={cn('relative min-w-0 flex-1', !stacked && 'flex')}
           onPointerMove={dragging ? onSliderMove : undefined}
@@ -328,6 +345,11 @@ export function CompareView({
           )}
         </div>
 
+        {tour && (
+          <p className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-full bg-black/70 px-4 py-1.5 text-white text-xs">
+            Drag to look around · click where you want to stand · Esc to finish
+          </p>
+        )}
         {listOpen && (
           <aside className="w-80 shrink-0 overflow-y-auto border-border/30 border-l bg-sidebar p-3 text-sm">
             <h2 className="font-semibold">What changed</h2>
