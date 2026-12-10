@@ -9,6 +9,14 @@ export type FloorplanBounds = {
 
 export type FloorplanViewBox = { x: number; y: number; width: number; height: number }
 
+/**
+ * Window events that let a host keep two plans on the same view (a before/after comparison):
+ * the plan announces its view with the first and adopts the one carried by the second.
+ */
+export const FLOORPLAN_VIEW_EVENT = 'pascal:floorplan-view'
+export const FLOORPLAN_VIEW_SET_EVENT = 'pascal:floorplan-view:set'
+export type FloorplanViewEventDetail = { viewBox: FloorplanViewBox; rotationDeg: number }
+
 export type FloorplanViewport = {
   left: number
   top: number

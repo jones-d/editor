@@ -7,15 +7,25 @@ import Link from 'next/link'
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { PascalMark } from './app-shell'
 import { SharePanel } from './share-panel'
+import { VariantBar } from './variant-bar'
 
 interface EditorNavbarProps {
   sceneId: string
   name: string
   /** Persists a new project name; resolves once the server has answered. */
   onRename: (name: string) => Promise<void>
+  /** Whether saves are flagged as knowing updates to a locked as-is house. */
+  asIsUpdate: boolean
+  onAsIsUpdateChange: (on: boolean) => void
 }
 
-export function EditorNavbar({ sceneId, name, onRename }: EditorNavbarProps) {
+export function EditorNavbar({
+  sceneId,
+  name,
+  onRename,
+  asIsUpdate,
+  onAsIsUpdateChange,
+}: EditorNavbarProps) {
   const i18n = usePascalI18n()
   const [editing, setEditing] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
@@ -97,6 +107,12 @@ export function EditorNavbar({ sceneId, name, onRename }: EditorNavbarProps) {
           )}
         </div>
       </div>
+
+      <VariantBar
+        asIsUpdate={asIsUpdate}
+        onAsIsUpdateChange={onAsIsUpdateChange}
+        sceneId={sceneId}
+      />
 
       <div className="flex-1" />
 

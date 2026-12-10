@@ -28,6 +28,8 @@ export const loadSceneOutput = {
   graphHash: z.string().optional(),
   levelIds: z.array(z.string()),
   defaultLevelId: z.string().nullable(),
+  variantOf: z.string().optional(),
+  locked: z.boolean().optional(),
 }
 
 export function registerLoadScene(server: McpServer, bridge: SceneOperations): void {
@@ -36,7 +38,7 @@ export function registerLoadScene(server: McpServer, bridge: SceneOperations): v
     {
       title: 'Load scene',
       description:
-        'Load a scene from the SceneStore into the bridge. Returns the scene metadata. Throws `scene_not_found` if the id does not exist.',
+        'Load a scene from the SceneStore into the bridge. Returns the scene metadata; `variantOf` names the as-is project when the scene is a design variant, and `locked` says the as-is house refuses changes (use switch_variant to work in a variant). Throws `scene_not_found` if the id does not exist.',
       inputSchema: z.object(loadSceneInput),
       outputSchema: z.object(loadSceneOutput),
       annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
@@ -49,6 +51,7 @@ export function registerLoadScene(server: McpServer, bridge: SceneOperations): v
       try {
         bridge.loadJSON(result.graph)
         bridge.setActiveScene(result)
+        bridge.asIsUpdate = false
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         throwMcpError(ProtocolErrorCode.InvalidRequest, `load_failed: ${msg}`, { id })
@@ -56,6 +59,8 @@ export function registerLoadScene(server: McpServer, bridge: SceneOperations): v
       const payload = {
         ...sceneMetaPayload(result, result.graph),
         ...currentLevelContext(bridge),
+        ...(result.variantOf ? { variantOf: result.variantOf } : {}),
+        ...(result.locked ? { locked: true } : {}),
       }
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(payload) }],

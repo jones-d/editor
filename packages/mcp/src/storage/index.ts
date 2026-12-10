@@ -16,3 +16,4 @@ export async function createSceneStore(env?: NodeJS.ProcessEnv): Promise<SceneSt
   const mod = await import('./sqlite-scene-store')
   return new mod.SqliteSceneStore({ env })
 }
+export * from './variant-delta'

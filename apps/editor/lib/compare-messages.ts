@@ -1,0 +1,55 @@
+/** Messages between the compare page and its two viewer panes (same origin, `postMessage`). */
+
+export type Vec3 = [number, number, number]
+export type Bounds = { min: Vec3; max: Vec3 }
+
+export type CameraPose = {
+  position: Vec3
+  /** Orbit target; absent while walking, when `quaternion` carries the heading. */
+  target?: Vec3
+  quaternion: [number, number, number, number]
+  zoom: number
+}
+
+/** What the page sets on both panes. The panes have no controls for these of their own. */
+export type ViewState = {
+  wallMode: 'up' | 'cutaway' | 'down' | 'translucent'
+  levelId: string | null
+  stage: '3d' | '2d'
+}
+
+export type PlanView = {
+  viewBox: { x: number; y: number; width: number; height: number }
+  rotationDeg: number
+}
+
+export type PaneRole = 'before' | 'after'
+
+export type PaneHighlights = {
+  added: string[]
+  moved: string[]
+  removed: string[]
+  focusLevelId: string | null
+  /** Where moved and removed items stood on the other side, by node id. */
+  ghosts: Record<string, Bounds>
+}
+
+export type PaneMessage =
+  | { source: 'pascal-pane'; type: 'ready' }
+  | { source: 'pascal-pane'; type: 'camera'; pose: CameraPose }
+  | { source: 'pascal-pane'; type: 'walking'; walking: boolean }
+  | { source: 'pascal-pane'; type: 'plan'; plan: PlanView }
+  | { source: 'pascal-pane'; type: 'bounds'; bounds: Record<string, Bounds> }
+
+export type HostMessage =
+  | { source: 'pascal-compare'; type: 'camera'; pose: CameraPose }
+  | { source: 'pascal-compare'; type: 'view'; view: Partial<ViewState> }
+  | { source: 'pascal-compare'; type: 'plan'; plan: PlanView }
+  | { source: 'pascal-compare'; type: 'highlights'; highlights: PaneHighlights }
+  | { source: 'pascal-compare'; type: 'walk' }
+
+export const HIGHLIGHT_COLORS = {
+  added: '#22c55e',
+  moved: '#f59e0b',
+  removed: '#ef4444',
+} as const

@@ -9,6 +9,7 @@ import { openSqliteDatabase, type SqliteDatabase } from './sqlite-driver'
 import {
   type ProjectCreateOptions,
   type ProjectStatus,
+  SceneBaselineLockedError,
   type SceneDeleteResult,
   type SceneEvent,
   type SceneEventAppendOptions,
@@ -22,8 +23,36 @@ import {
   type SceneStore,
   SceneTooLargeError,
   SceneVersionConflictError,
+  type SceneVersionInfo,
   type SceneWithGraph,
+  type VariantMeta,
+  type VariantSource,
+  type VariantStore,
 } from './types'
+import {
+  applyDelta,
+  diffGraphs,
+  emptyDelta,
+  type LooseGraph,
+  type VariantConflict,
+  type VariantDelta,
+} from './variant-delta'
+
+const MAX_STORED_CONFLICTS = 200
+const BASELINE_LOCKED_MESSAGE =
+  'This is the locked as-is house. Changes belong in a variant; to change the as-is house itself, the write must say it is an as-is update.'
+
+interface VariantRow {
+  scene_id: string
+  baseline_id: string
+  delta_json: string
+  baseline_version: number
+  conflicts_json: string
+  created_at: string
+  updated_at: string
+}
+
+type StoredConflict = VariantConflict & { at: string; baselineVersion: number }
 
 const DEFAULT_MAX_SCENE_BYTES = 10 * 1024 * 1024
 const DEFAULT_LIST_LIMIT = 100
@@ -333,7 +362,11 @@ export class SqliteSceneStore implements SceneStore {
   }
 
   async save(opts: SceneSaveOptions): Promise<SceneMeta> {
-    return this.withWriteTransaction((db) => {
+    return this.withWriteTransaction((db) => this.saveInTransaction(db, opts))
+  }
+
+  private saveInTransaction(db: SqliteDatabase, opts: SceneSaveOptions): SceneMeta {
+    {
       assertValidName(opts.name)
       if (!opts.graph || typeof opts.graph !== 'object') {
         throw new SceneInvalidError('graph is required')
@@ -352,6 +385,10 @@ export class SqliteSceneStore implements SceneStore {
         throw new SceneInvalidError(
           `Scene with id "${id}" already exists. Pass a different id or provide expectedVersion to overwrite.`,
         )
+      }
+
+      if (existing && !opts.asIsUpdate && this.lockedIn(db, id)) {
+        throw new SceneBaselineLockedError(BASELINE_LOCKED_MESSAGE)
       }
 
       if (opts.expectedVersion !== undefined) {
@@ -428,13 +465,30 @@ export class SqliteSceneStore implements SceneStore {
 
       db.query(
         `INSERT INTO scene_revisions (
-           scene_id, version, graph_json, author_kind, author_id, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?)`,
-      ).run(id, version, graphJson, 'mcp', ownerId, now)
+           scene_id, version, graph_json, author_kind, author_id, created_at, label
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        id,
+        version,
+        graphJson,
+        opts.authorKind ?? 'mcp',
+        ownerId,
+        now,
+        opts.label ?? opts.operation ?? null,
+      )
 
       this.projectPlaceholders.delete(id)
 
+      const variant = this.variantRow(db, id)
+      if (variant) {
+        this.recordVariantDelta(db, variant, opts.graph as unknown as LooseGraph, now)
+      } else if (existing) {
+        this.rebaseVariants(db, id, opts.graph as unknown as LooseGraph, version, now)
+      }
+
       return {
+        ...(variant ? { variantOf: variant.baseline_id } : {}),
+        ...(this.lockedIn(db, id) ? { locked: true } : {}),
         id,
         name: opts.name,
         projectId,
@@ -450,7 +504,7 @@ export class SqliteSceneStore implements SceneStore {
         published: true,
         graphHash: hashGraphJson(graphJson),
       }
-    })
+    }
   }
 
   async load(id: string): Promise<SceneWithGraph | null> {
@@ -458,7 +512,7 @@ export class SqliteSceneStore implements SceneStore {
     const row = this.getRow(db, sanitizeSlug(id))
     if (!row) return null
     return {
-      ...rowToMeta(row),
+      ...this.meta(db, row),
       graph: parseGraph(row.graph_json, row.id),
     }
   }
@@ -474,6 +528,10 @@ export class SqliteSceneStore implements SceneStore {
     if (opts.ownerId !== undefined) {
       clauses.push('owner_id = ?')
       bindings.push(opts.ownerId)
+    }
+
+    if (!opts.includeVariants) {
+      clauses.push('id NOT IN (SELECT scene_id FROM scene_variants)')
     }
 
     const requestedLimit = opts.limit ?? DEFAULT_LIST_LIMIT
@@ -493,7 +551,7 @@ export class SqliteSceneStore implements SceneStore {
       )
       .all(...bindings)
 
-    return rows.map((row) => rowToMeta(row as SceneRow))
+    return rows.map((row) => this.meta(db, row as SceneRow))
   }
 
   async delete(id: string, opts: SceneMutateOptions = {}): Promise<SceneDeleteResult> {
@@ -505,6 +563,9 @@ export class SqliteSceneStore implements SceneStore {
         throw new SceneVersionConflictError(
           `Scene "${safeId}" version mismatch: expected ${opts.expectedVersion}, got ${existing.version}`,
         )
+      }
+      if (!opts.asIsUpdate && this.lockedIn(db, safeId)) {
+        throw new SceneBaselineLockedError(BASELINE_LOCKED_MESSAGE)
       }
       db.query('DELETE FROM scenes WHERE id = ?').run(safeId)
       return { deleted: true, hidden: false }
@@ -665,7 +726,34 @@ export class SqliteSceneStore implements SceneStore {
 
       CREATE INDEX IF NOT EXISTS scene_events_scene_event_idx
         ON scene_events(scene_id, event_id);
+
+      CREATE TABLE IF NOT EXISTS scene_variants (
+        scene_id TEXT PRIMARY KEY,
+        baseline_id TEXT NOT NULL,
+        delta_json TEXT NOT NULL,
+        baseline_version INTEGER NOT NULL,
+        conflicts_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (scene_id) REFERENCES scenes(id) ON DELETE CASCADE,
+        FOREIGN KEY (baseline_id) REFERENCES scenes(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS scene_variants_baseline_idx
+        ON scene_variants(baseline_id);
+
+      CREATE TABLE IF NOT EXISTS scene_locks (
+        scene_id TEXT PRIMARY KEY,
+        locked_at TEXT NOT NULL,
+        FOREIGN KEY (scene_id) REFERENCES scenes(id) ON DELETE CASCADE
+      );
     `)
+    const revisionColumns = db.query('PRAGMA table_info(scene_revisions)').all() as Array<{
+      name: string
+    }>
+    if (!revisionColumns.some((column) => column.name === 'label')) {
+      db.exec('ALTER TABLE scene_revisions ADD COLUMN label TEXT')
+    }
   }
 
   private async withWriteTransaction<T>(fn: (db: SqliteDatabase) => T | Promise<T>): Promise<T> {
@@ -696,6 +784,384 @@ export class SqliteSceneStore implements SceneStore {
         )
         .get(id),
     )
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Design variants, the baseline lock and version history.
+  // -------------------------------------------------------------------------------------------
+
+  private meta(db: SqliteDatabase, row: SceneRow): SceneMeta {
+    const variant = this.variantRow(db, row.id)
+    return {
+      ...rowToMeta(row),
+      ...(variant ? { variantOf: variant.baseline_id } : {}),
+      ...(this.lockedIn(db, row.id) ? { locked: true } : {}),
+    }
+  }
+
+  private lockedIn(db: SqliteDatabase, id: string): boolean {
+    return !!db.query('SELECT 1 FROM scene_locks WHERE scene_id = ?').get(id)
+  }
+
+  private variantRow(db: SqliteDatabase, id: string): VariantRow | null {
+    const row = db
+      .query(
+        `SELECT scene_id, baseline_id, delta_json, baseline_version, conflicts_json,
+                created_at, updated_at
+           FROM scene_variants WHERE scene_id = ?`,
+      )
+      .get(id)
+    return row && typeof row === 'object' ? (row as VariantRow) : null
+  }
+
+  private variantRowsOf(db: SqliteDatabase, baselineId: string): VariantRow[] {
+    return db
+      .query(
+        `SELECT scene_id, baseline_id, delta_json, baseline_version, conflicts_json,
+                created_at, updated_at
+           FROM scene_variants WHERE baseline_id = ? ORDER BY created_at ASC`,
+      )
+      .all(baselineId) as VariantRow[]
+  }
+
+  private variantMeta(row: VariantRow, scene: SceneRow): VariantMeta & { delta: VariantDelta } {
+    const delta = JSON.parse(row.delta_json) as VariantDelta
+    return {
+      id: row.scene_id,
+      name: scene.name,
+      baselineId: row.baseline_id,
+      baselineVersion: row.baseline_version,
+      version: scene.version,
+      createdAt: row.created_at,
+      updatedAt: scene.updated_at,
+      counts: {
+        added: Object.keys(delta.added).length,
+        changed: Object.keys(delta.changed).length,
+        deleted: Object.keys(delta.deleted).length,
+      },
+      conflicts: JSON.parse(row.conflicts_json) as StoredConflict[],
+      editorUrl: editorUrlForScene(row.scene_id),
+      delta,
+    }
+  }
+
+  /** A variant was saved: keep only what it changes relative to the baseline as it stands. */
+  private recordVariantDelta(
+    db: SqliteDatabase,
+    variant: VariantRow,
+    graph: LooseGraph,
+    now: string,
+  ): void {
+    const baseline = this.getRow(db, variant.baseline_id)
+    if (!baseline) return
+    const base = JSON.parse(baseline.graph_json) as LooseGraph
+    db.query(
+      'UPDATE scene_variants SET delta_json = ?, baseline_version = ?, updated_at = ? WHERE scene_id = ?',
+    ).run(JSON.stringify(diffGraphs(base, graph)), baseline.version, now, variant.scene_id)
+  }
+
+  /** The baseline was saved: bring every variant up to it, recording any clash. */
+  private rebaseVariants(
+    db: SqliteDatabase,
+    baselineId: string,
+    base: LooseGraph,
+    baselineVersion: number,
+    now: string,
+  ): void {
+    for (const variant of this.variantRowsOf(db, baselineId)) {
+      const scene = this.getRow(db, variant.scene_id)
+      if (!scene) continue
+      const { graph, conflicts } = applyDelta(base, JSON.parse(variant.delta_json) as VariantDelta)
+      const graphJson = JSON.stringify(graph)
+      const stored = [
+        ...(JSON.parse(variant.conflicts_json) as StoredConflict[]),
+        ...conflicts.map((conflict) => ({ ...conflict, at: now, baselineVersion })),
+      ].slice(-MAX_STORED_CONFLICTS)
+      db.query(
+        `UPDATE scene_variants
+            SET delta_json = ?, baseline_version = ?, conflicts_json = ?, updated_at = ?
+          WHERE scene_id = ?`,
+      ).run(
+        JSON.stringify(diffGraphs(base, graph)),
+        baselineVersion,
+        JSON.stringify(stored),
+        now,
+        variant.scene_id,
+      )
+      if (graphJson === scene.graph_json) continue
+      const version = scene.version + 1
+      db.query(
+        `UPDATE scenes
+            SET version = ?, updated_at = ?, size_bytes = ?, node_count = ?, graph_json = ?
+          WHERE id = ?`,
+      ).run(
+        version,
+        now,
+        Buffer.byteLength(graphJson, 'utf8'),
+        Object.keys(graph.nodes).length,
+        graphJson,
+        variant.scene_id,
+      )
+      db.query(
+        `INSERT INTO scene_revisions (
+           scene_id, version, graph_json, author_kind, author_id, created_at, label
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        variant.scene_id,
+        version,
+        graphJson,
+        'baseline-sync',
+        null,
+        now,
+        `As-is house updated (v${baselineVersion})`,
+      )
+      // An editor with the variant open follows scene events, so it picks the change up live.
+      db.query(
+        `INSERT INTO scene_events (scene_id, version, kind, created_at, graph_json)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(variant.scene_id, version, 'baseline_sync', now, graphJson)
+    }
+  }
+
+  readonly variants: VariantStore = {
+    baselineOf: async (id) => {
+      const db = await this.database()
+      const safeId = sanitizeSlug(id)
+      const variant = this.variantRow(db, safeId)
+      if (variant) return variant.baseline_id
+      return this.getRow(db, safeId) ? safeId : null
+    },
+
+    getVariant: async (id) => {
+      const db = await this.database()
+      const row = this.variantRow(db, sanitizeSlug(id))
+      const scene = row ? this.getRow(db, row.scene_id) : null
+      return row && scene ? this.variantMeta(row, scene) : null
+    },
+
+    listVariants: async (baselineId) => {
+      const db = await this.database()
+      const out: VariantMeta[] = []
+      for (const row of this.variantRowsOf(db, sanitizeSlug(baselineId))) {
+        const scene = this.getRow(db, row.scene_id)
+        if (!scene) continue
+        const { delta: _delta, ...meta } = this.variantMeta(row, scene)
+        out.push(meta)
+      }
+      return out
+    },
+
+    createVariant: (opts) =>
+      this.withWriteTransaction((db) => {
+        assertValidName(opts.name)
+        let baselineId = sanitizeSlug(opts.baselineId)
+        let from: VariantSource = opts.from ?? { kind: 'baseline' }
+        const asVariant = this.variantRow(db, baselineId)
+        if (asVariant) {
+          // Variants do not nest: a variant of a variant is a sibling that starts as its copy.
+          if (from.kind === 'baseline') from = { kind: 'variant', id: baselineId }
+          baselineId = asVariant.baseline_id
+        }
+        const baseline = this.getRow(db, baselineId)
+        if (!baseline) throw new SceneNotFoundError(`Scene "${baselineId}" not found`)
+        const wanted = opts.name.trim().toLowerCase()
+        for (const row of this.variantRowsOf(db, baselineId)) {
+          if (this.getRow(db, row.scene_id)?.name.trim().toLowerCase() === wanted) {
+            throw new SceneInvalidError(`A variant named "${opts.name}" already exists`)
+          }
+        }
+
+        const base = JSON.parse(baseline.graph_json) as LooseGraph
+        let delta = emptyDelta()
+        let origin = 'the as-is house'
+        if (from.kind === 'version') {
+          const revision = this.revisionGraph(db, baselineId, from.version)
+          if (!revision) {
+            throw new SceneNotFoundError(`Version ${from.version} of "${baselineId}" not found`)
+          }
+          delta = diffGraphs(base, JSON.parse(revision) as LooseGraph)
+          origin = `version ${from.version}`
+        } else if (from.kind === 'variant') {
+          const source = this.variantRow(db, sanitizeSlug(from.id))
+          if (!source || source.baseline_id !== baselineId) {
+            throw new SceneNotFoundError(`Variant "${from.id}" not found in this project`)
+          }
+          delta = JSON.parse(source.delta_json) as VariantDelta
+          origin = `variant "${this.getRow(db, source.scene_id)?.name ?? from.id}"`
+        }
+        const { graph } = applyDelta(base, delta)
+        const graphJson = JSON.stringify(graph)
+        const id = this.generateUniqueId(db)
+        const now = new Date().toISOString()
+        const ownerId = opts.ownerId ?? baseline.owner_id
+        db.query(
+          `INSERT INTO scenes (
+             id, name, project_id, owner_id, thumbnail_url, version,
+             created_at, updated_at, size_bytes, node_count, graph_json
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          id,
+          opts.name,
+          baseline.project_id ?? baseline.id,
+          ownerId,
+          null,
+          1,
+          now,
+          now,
+          Buffer.byteLength(graphJson, 'utf8'),
+          Object.keys(graph.nodes).length,
+          graphJson,
+        )
+        db.query(
+          `INSERT INTO scene_revisions (
+             scene_id, version, graph_json, author_kind, author_id, created_at, label
+           ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        ).run(id, 1, graphJson, 'variant', ownerId, now, `Variant created from ${origin}`)
+        db.query(
+          `INSERT INTO scene_variants (
+             scene_id, baseline_id, delta_json, baseline_version, conflicts_json,
+             created_at, updated_at
+           ) VALUES (?, ?, ?, ?, '[]', ?, ?)`,
+        ).run(id, baselineId, JSON.stringify(diffGraphs(base, graph)), baseline.version, now, now)
+        const row = this.variantRow(db, id) as VariantRow
+        const { delta: _delta, ...meta } = this.variantMeta(row, this.getRow(db, id) as SceneRow)
+        return meta
+      }),
+
+    mergeVariantIntoBaseline: (variantId) =>
+      this.withWriteTransaction((db) => {
+        const variant = this.variantRow(db, sanitizeSlug(variantId))
+        const scene = variant ? this.getRow(db, variant.scene_id) : null
+        const baseline = variant ? this.getRow(db, variant.baseline_id) : null
+        if (!variant || !scene || !baseline) {
+          throw new SceneNotFoundError(`Variant "${variantId}" not found`)
+        }
+        return this.saveInTransaction(db, {
+          id: baseline.id,
+          name: baseline.name,
+          graph: parseGraph(scene.graph_json, scene.id),
+          expectedVersion: baseline.version,
+          asIsUpdate: true,
+          authorKind: 'merge',
+          label: `Merged variant "${scene.name}"`,
+        })
+      }),
+
+    clearConflicts: (variantId) =>
+      this.withWriteTransaction((db) => {
+        db.query("UPDATE scene_variants SET conflicts_json = '[]' WHERE scene_id = ?").run(
+          sanitizeSlug(variantId),
+        )
+      }),
+
+    isLocked: async (id) => this.lockedIn(await this.database(), sanitizeSlug(id)),
+
+    setLocked: (id, locked) =>
+      this.withWriteTransaction((db) => {
+        const safeId = sanitizeSlug(id)
+        if (!this.getRow(db, safeId)) throw new SceneNotFoundError(`Scene "${safeId}" not found`)
+        if (this.variantRow(db, safeId)) {
+          throw new SceneInvalidError('Only the as-is baseline can be locked, not a variant')
+        }
+        if (locked) {
+          db.query('INSERT OR IGNORE INTO scene_locks (scene_id, locked_at) VALUES (?, ?)').run(
+            safeId,
+            new Date().toISOString(),
+          )
+        } else {
+          db.query('DELETE FROM scene_locks WHERE scene_id = ?').run(safeId)
+        }
+      }),
+
+    listVersions: async (id, opts = {}) => {
+      const db = await this.database()
+      const safeId = sanitizeSlug(id)
+      const current = this.getRow(db, safeId)?.version ?? 0
+      const limit = Number.isInteger(opts.limit) && (opts.limit as number) > 0 ? opts.limit : 50
+      const rows = db
+        .query(
+          `SELECT version, label, author_kind, author_id, created_at,
+                  length(graph_json) AS size_bytes
+             FROM scene_revisions
+            WHERE scene_id = ? AND version < ?
+            ORDER BY version DESC
+            LIMIT ?`,
+        )
+        .all(safeId, opts.before ?? Number.MAX_SAFE_INTEGER, limit as number) as Array<{
+        version: number
+        label: string | null
+        author_kind: string
+        author_id: string | null
+        created_at: string
+        size_bytes: number
+      }>
+      return rows.map(
+        (row): SceneVersionInfo => ({
+          sceneId: safeId,
+          version: Number(row.version),
+          name: row.label,
+          createdAt: row.created_at,
+          authorKind: row.author_kind,
+          authorId: row.author_id,
+          sizeBytes: Number(row.size_bytes),
+          current: Number(row.version) === current,
+        }),
+      )
+    },
+
+    loadVersion: async (id, version) => {
+      const db = await this.database()
+      const safeId = sanitizeSlug(id)
+      const row = this.getRow(db, safeId)
+      const graphJson = row ? this.revisionGraph(db, safeId, version) : null
+      if (!row || graphJson === null) return null
+      const graph = parseGraph(graphJson, `${safeId}@${version}`)
+      return {
+        ...this.meta(db, row),
+        version,
+        sizeBytes: Buffer.byteLength(graphJson, 'utf8'),
+        nodeCount: Object.keys(graph.nodes ?? {}).length,
+        graphHash: hashGraphJson(graphJson),
+        graph,
+      }
+    },
+
+    nameVersion: (id, version, name) =>
+      this.withWriteTransaction((db) => {
+        assertValidName(name)
+        const result = db
+          .query('UPDATE scene_revisions SET label = ? WHERE scene_id = ? AND version = ?')
+          .run(name, sanitizeSlug(id), version)
+        if (Number(result.changes) === 0) {
+          throw new SceneNotFoundError(`Version ${version} of "${id}" not found`)
+        }
+      }),
+
+    restoreVersion: (id, version, opts = {}) =>
+      this.withWriteTransaction((db) => {
+        const safeId = sanitizeSlug(id)
+        const row = this.getRow(db, safeId)
+        const graphJson = row ? this.revisionGraph(db, safeId, version) : null
+        if (!row || graphJson === null) {
+          throw new SceneNotFoundError(`Version ${version} of "${safeId}" not found`)
+        }
+        return this.saveInTransaction(db, {
+          id: safeId,
+          name: row.name,
+          graph: parseGraph(graphJson, `${safeId}@${version}`),
+          expectedVersion: row.version,
+          authorKind: 'restore',
+          label: `Restored version ${version}`,
+          ...(opts.asIsUpdate ? { asIsUpdate: true } : {}),
+        })
+      }),
+  }
+
+  private revisionGraph(db: SqliteDatabase, id: string, version: number): string | null {
+    const row = db
+      .query('SELECT graph_json FROM scene_revisions WHERE scene_id = ? AND version = ?')
+      .get(id, version) as { graph_json?: string } | null
+    return typeof row?.graph_json === 'string' ? row.graph_json : null
   }
 
   private generateUniqueId(db: SqliteDatabase): string {

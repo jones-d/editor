@@ -25,6 +25,7 @@ import type {
   SceneSaveOptions,
   SceneStore,
   SceneWithGraph,
+  VariantStore,
 } from '../storage/types'
 
 export type CreateSceneOperationsOptions = {
@@ -115,6 +116,14 @@ export interface SceneOperations {
    */
   runInScene?<T>(run: () => T): T
 
+  /** Design variants, the baseline lock and version history, where the store keeps them. */
+  readonly variants: VariantStore | null
+  /**
+   * Whether this session's writes say they update the as-is house. A locked baseline refuses a
+   * write that does not; the flag is off until a tool turns it on and loading any scene resets it.
+   */
+  asIsUpdate: boolean
+
   createProject(options: ProjectCreateOptions): Promise<ProjectStatus>
   getProjectStatus(id: string): Promise<ProjectStatus | null>
   saveScene(options: SceneSaveOptions): Promise<SceneMeta>
@@ -137,6 +146,11 @@ class SceneOperationsFacade implements SceneOperations {
   readonly planDeletion?: (scene: NodeDeletionScene, ids: AnyNodeId[]) => NodeDeletionPlan
   readonly nodeSchema?: (kind: string) => ZodType | undefined
   readonly activeLevelId?: () => string | null
+  asIsUpdate = false
+
+  get variants(): VariantStore | null {
+    return this.#store?.variants ?? null
+  }
 
   constructor(options: CreateSceneOperationsOptions) {
     this.#bridge = options.bridge
@@ -383,7 +397,11 @@ class SceneOperationsFacade implements SceneOperations {
   }
 
   async saveScene(options: SceneSaveOptions): Promise<SceneMeta> {
-    return this.requireStore().save(options)
+    return this.requireStore().save(
+      this.asIsUpdate && options.asIsUpdate === undefined
+        ? { ...options, asIsUpdate: true }
+        : options,
+    )
   }
 
   async loadStoredScene(id: string): Promise<SceneWithGraph | null> {
@@ -395,7 +413,10 @@ class SceneOperationsFacade implements SceneOperations {
   }
 
   async deleteStoredScene(id: string, options?: SceneMutateOptions): Promise<SceneDeleteResult> {
-    return this.requireStore().delete(id, options)
+    return this.requireStore().delete(
+      id,
+      this.asIsUpdate ? { ...options, asIsUpdate: true } : options,
+    )
   }
 
   async renameStoredScene(

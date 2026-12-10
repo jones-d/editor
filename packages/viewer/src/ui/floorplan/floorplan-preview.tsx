@@ -50,8 +50,11 @@ import {
   setFloorplanCompassRotation,
 } from './floorplan-navigation-sync'
 import {
+  FLOORPLAN_VIEW_EVENT,
+  FLOORPLAN_VIEW_SET_EVENT,
   type FloorplanBounds,
   type FloorplanViewBox,
+  type FloorplanViewEventDetail,
   getFloorplanBounds,
   padFloorplanBounds,
   panFloorplanViewBox,
@@ -435,6 +438,19 @@ export function FloorplanPreview({
     },
     [presentRotation, presentViewBox],
   )
+
+  useEffect(() => {
+    const detail: FloorplanViewEventDetail = { viewBox, rotationDeg }
+    window.dispatchEvent(new CustomEvent(FLOORPLAN_VIEW_EVENT, { detail }))
+  }, [viewBox, rotationDeg])
+  useEffect(() => {
+    const onSet = (event: Event) => {
+      const detail = (event as CustomEvent<FloorplanViewEventDetail>).detail
+      if (detail?.viewBox) commitPresentation(detail.viewBox, detail.rotationDeg)
+    }
+    window.addEventListener(FLOORPLAN_VIEW_SET_EVENT, onSet)
+    return () => window.removeEventListener(FLOORPLAN_VIEW_SET_EVENT, onSet)
+  }, [commitPresentation])
 
   const publishNavigation = useCallback(
     (nextViewBox: FloorplanViewBox, nextRotationDeg: number) => {

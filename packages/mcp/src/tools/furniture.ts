@@ -64,6 +64,11 @@ const paramsInput = {
   rotation_deg: z
     .number()
     .describe('Turn about the vertical axis in degrees, counter-clockwise seen from above.'),
+  elevation_m: z
+    .number()
+    .describe(
+      'Height of the underside above the room floor in metres, 0 or more: 1.4 hangs a wall cupboard, 0.8 stands a TV on a chest. Never changes the size.',
+    ),
 }
 
 const projectInput = z
@@ -93,6 +98,9 @@ export const createFurnitureInput = {
   x_m: paramsInput.x_m.optional(),
   z_m: paramsInput.z_m.optional(),
   rotation_deg: paramsInput.rotation_deg.optional(),
+  elevation_m: paramsInput.elevation_m
+    .optional()
+    .describe(`${paramsInput.elevation_m.description} Default 0: standing on the floor.`),
 }
 
 export const updateFurnitureInput = {
@@ -109,6 +117,7 @@ export const updateFurnitureInput = {
   x_m: paramsInput.x_m.optional(),
   z_m: paramsInput.z_m.optional(),
   rotation_deg: paramsInput.rotation_deg.optional(),
+  elevation_m: paramsInput.elevation_m.optional(),
   project: projectInput.optional(),
 }
 
@@ -134,6 +143,7 @@ const furnitureOutput = z.object({
   position: z.object({
     x_m: z.number(),
     z_m: z.number(),
+    elevation_m: z.number(),
     rotation_deg: z.number(),
     level: z.string().nullable(),
     room: z.string().nullable(),
@@ -219,7 +229,7 @@ const levelsOf = (operations: SceneOperations) =>
   )
 
 function describeFurniture(zones: Zone[], node: ParametricFurnitureNode) {
-  const [px, , pz] = node.position
+  const [px, py, pz] = node.position
   const room = zones.find(
     (zone) => zone.parentId === node.parentId && pointInPolygon([px, pz], zone.polygon),
   )
@@ -245,6 +255,7 @@ function describeFurniture(zones: Zone[], node: ParametricFurnitureNode) {
     position: {
       x_m: round(px),
       z_m: round(pz),
+      elevation_m: round(py),
       rotation_deg: round(((node.rotation[1] ?? 0) * 180) / Math.PI),
       level: node.parentId,
       room: room?.id ?? null,
@@ -330,6 +341,13 @@ function assertFinite(values: Record<string, number | undefined>): void {
   }
 }
 
+function assertElevation(elevation_m: number | undefined): void {
+  assertFinite({ elevation_m })
+  if (elevation_m !== undefined && elevation_m < 0) {
+    invalid(`elevation_m must be 0 or more (metres above the room floor); got ${elevation_m}.`)
+  }
+}
+
 function roomWarnings(node: ParametricFurnitureNode, room: Zone | undefined): string[] {
   if (!room) return []
   const outside = footprintCorners(node).some((corner) => !pointInPolygon(corner, room.polygon))
@@ -355,7 +373,7 @@ export function registerFurnitureTools(server: McpServer, operations: SceneOpera
     {
       title: 'Create furniture',
       description:
-        'Add a piece of parametric furniture: simple 3D geometry whose outer bounding box is exactly width_cm × depth_cm × height_cm, drawn on the 2D plan as its footprint with name and size. Returns the node id, footprint and position. Dimensions are centimetres (5 to 600); position is metres on the level plan. Saved to the project the session has open.',
+        'Add a piece of parametric furniture: simple 3D geometry whose outer bounding box is exactly width_cm × depth_cm × height_cm, drawn on the 2D plan as its footprint with name and size. Returns the node id, footprint and position. Dimensions are centimetres (5 to 600); position is metres on the level plan. elevation_m raises the piece off the room floor (wall cupboard, TV on a chest); default 0. Saved to the project the session has open.',
       inputSchema: z.object(createFurnitureInput),
       outputSchema: z.object(furnitureWriteOutput),
       annotations: ADDITIVE_TOOL_ANNOTATIONS,
@@ -364,6 +382,7 @@ export function registerFurnitureTools(server: McpServer, operations: SceneOpera
       const { kind, width_cm, depth_cm, height_cm, colour, extras } = input
       assertValid({ kind, width_cm, depth_cm, height_cm, colour, extras })
       assertFinite({ x_m: input.x_m, z_m: input.z_m, rotation_deg: input.rotation_deg })
+      assertElevation(input.elevation_m)
       await openProject(operations, input.project)
 
       const level = input.level ? findLevel(operations, input.level) : undefined
@@ -380,7 +399,7 @@ export function registerFurnitureTools(server: McpServer, operations: SceneOpera
         height_cm,
         ...(colour ? { colour: colour.toLowerCase() } : { colour: DEFAULT_COLOURS[kind] }),
         ...extras,
-        position: [input.x_m ?? centre[0], 0, input.z_m ?? centre[1]],
+        position: [input.x_m ?? centre[0], input.elevation_m ?? 0, input.z_m ?? centre[1]],
         rotation: [0, ((input.rotation_deg ?? 0) * Math.PI) / 180, 0],
       })
       const id = operations.createNode(node as unknown as AnyNode, levelId as AnyNodeId)
@@ -400,13 +419,14 @@ export function registerFurnitureTools(server: McpServer, operations: SceneOpera
     {
       title: 'Update furniture',
       description:
-        'Change any parameter of a piece made by create_furniture: name, kind, dimensions, colour, per-kind extras, position or rotation. Parameters left out keep their values; the result is validated as a whole. Changing kind drops the extras the new kind does not read.',
+        'Change any parameter of a piece made by create_furniture: name, kind, dimensions, colour, per-kind extras, position, elevation_m or rotation. Parameters left out keep their values; the result is validated as a whole. Changing kind drops the extras the new kind does not read.',
       inputSchema: z.object(updateFurnitureInput),
       outputSchema: z.object(furnitureWriteOutput),
       annotations: DESTRUCTIVE_TOOL_ANNOTATIONS,
     },
     async (input) => {
       assertFinite({ x_m: input.x_m, z_m: input.z_m, rotation_deg: input.rotation_deg })
+      assertElevation(input.elevation_m)
       await openProject(operations, input.project)
       const current = operations.getNode(
         input.id as AnyNodeId,
@@ -445,7 +465,7 @@ export function registerFurnitureTools(server: McpServer, operations: SceneOpera
           ...(input.name !== undefined ? { name: input.name } : {}),
           position: [
             input.x_m ?? current.position[0],
-            current.position[1],
+            input.elevation_m ?? current.position[1],
             input.z_m ?? current.position[2],
           ],
           rotation: [
@@ -473,7 +493,7 @@ export function registerFurnitureTools(server: McpServer, operations: SceneOpera
     {
       title: 'List furniture',
       description:
-        'List the parametric furniture in the project, optionally only the pieces standing in one room: id, name, kind, dimensions, colour, extras, footprint and position of each.',
+        'List the parametric furniture in the project, optionally only the pieces standing in one room: id, name, kind, dimensions, colour, extras, footprint and position (with elevation_m above the room floor) of each.',
       inputSchema: z.object(listFurnitureInput),
       outputSchema: z.object(listFurnitureOutput),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,

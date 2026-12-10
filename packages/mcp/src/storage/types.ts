@@ -1,4 +1,5 @@
 import type { SceneGraph } from '@pascal-app/core/clone-scene-graph'
+import type { VariantConflict, VariantDelta } from './variant-delta'
 
 /**
  * Slug-safe scene identifier: lowercase alphanumerics and hyphens, ≤ 64 chars.
@@ -31,6 +32,10 @@ export interface SceneMeta {
   saveMode?: SceneSaveMode
   /** Stable hash of the graph payload used for save/load/status matching. */
   graphHash?: string
+  /** Set when this scene is a design variant: the id of the baseline ("as is") scene it derives from. */
+  variantOf?: string
+  /** True when this scene is a baseline locked against writes that are not as-is updates. */
+  locked?: boolean
 }
 
 export interface SceneWithGraph extends SceneMeta {
@@ -74,6 +79,15 @@ export interface SceneSaveOptions {
    * empties the project unless this is set, with `SceneWipeBlockedError`.
    */
   allowSceneWipe?: boolean
+  /**
+   * The write knowingly updates the as-is house. A locked baseline refuses every save without it.
+   * Ignored for scenes that are not locked.
+   */
+  asIsUpdate?: boolean
+  /** Who wrote this version, for the version history: 'mcp' (default), 'editor', … */
+  authorKind?: string
+  /** A name for this version in the version history. */
+  label?: string
 }
 
 export type SceneSaveMode = 'draft' | 'checkpoint'
@@ -82,10 +96,14 @@ export interface SceneListOptions {
   projectId?: string
   ownerId?: string
   limit?: number
+  /** Design variants are left out of listings unless this is set. */
+  includeVariants?: boolean
 }
 
 export interface SceneMutateOptions {
   expectedVersion?: number
+  /** Required to delete or rename a locked baseline. */
+  asIsUpdate?: boolean
 }
 
 /**
@@ -150,6 +168,65 @@ export interface SceneStore {
   rename(id: SceneId, newName: string, opts?: SceneMutateOptions): Promise<SceneMeta>
   appendSceneEvent?(opts: SceneEventAppendOptions): Promise<SceneEvent>
   listSceneEvents?(sceneId: SceneId, opts?: SceneEventListOptions): Promise<SceneEvent[]>
+  /** Design variants, the baseline lock and version history, where the backend keeps them. */
+  readonly variants?: VariantStore
+}
+
+export type VariantSource =
+  | { kind: 'baseline' }
+  | { kind: 'version'; version: number }
+  | { kind: 'variant'; id: SceneId }
+
+export interface VariantMeta {
+  /** The variant's own scene id: load, edit and view it like any scene. */
+  id: SceneId
+  name: string
+  baselineId: SceneId
+  /** Baseline version the variant was last brought up to. */
+  baselineVersion: number
+  version: number
+  createdAt: string
+  updatedAt: string
+  /** How many nodes the variant adds, changes and removes relative to the baseline. */
+  counts: { added: number; changed: number; deleted: number }
+  /** Clashes between the variant and later baseline changes, oldest first. */
+  conflicts: Array<VariantConflict & { at: string; baselineVersion: number }>
+  editorUrl?: string
+}
+
+export interface SceneVersionInfo {
+  sceneId: SceneId
+  version: number
+  /** The checkpoint's name when it has one, else the operation that wrote it. */
+  name: string | null
+  createdAt: string
+  authorKind: string
+  authorId: string | null
+  sizeBytes: number
+  current: boolean
+}
+
+export interface VariantStore {
+  /** The baseline a scene id belongs to: itself, or the baseline of the variant it names. */
+  baselineOf(id: SceneId): Promise<SceneId | null>
+  getVariant(id: SceneId): Promise<(VariantMeta & { delta: VariantDelta }) | null>
+  listVariants(baselineId: SceneId): Promise<VariantMeta[]>
+  createVariant(opts: {
+    baselineId: SceneId
+    name: string
+    from?: VariantSource
+    ownerId?: string | null
+  }): Promise<VariantMeta>
+  /** Writes the variant's scene into the baseline as a new version. Other variants are rebased. */
+  mergeVariantIntoBaseline(variantId: SceneId): Promise<SceneMeta>
+  clearConflicts(variantId: SceneId): Promise<void>
+  isLocked(id: SceneId): Promise<boolean>
+  setLocked(id: SceneId, locked: boolean): Promise<void>
+  listVersions(id: SceneId, opts?: { limit?: number; before?: number }): Promise<SceneVersionInfo[]>
+  loadVersion(id: SceneId, version: number): Promise<SceneWithGraph | null>
+  nameVersion(id: SceneId, version: number, name: string): Promise<void>
+  /** Saves an old version's graph as a NEW version. Nothing is overwritten. */
+  restoreVersion(id: SceneId, version: number, opts?: { asIsUpdate?: boolean }): Promise<SceneMeta>
 }
 
 export class SceneNotFoundError extends Error {
@@ -194,5 +271,14 @@ export class SceneTooLargeError extends Error {
   constructor(message = 'Scene too large') {
     super(message)
     this.name = 'SceneTooLargeError'
+  }
+}
+
+/** A write reached a locked baseline without saying it is an as-is update. */
+export class SceneBaselineLockedError extends Error {
+  readonly code = 'baseline_locked' as const
+  constructor(message = 'Baseline is locked') {
+    super(message)
+    this.name = 'SceneBaselineLockedError'
   }
 }

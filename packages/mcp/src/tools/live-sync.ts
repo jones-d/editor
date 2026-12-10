@@ -2,7 +2,11 @@ import { refuse, writeTarget } from '@pascal-app/core/agent-tools'
 import type { SceneGraph } from '@pascal-app/core/clone-scene-graph'
 import { z } from 'zod'
 import type { SceneOperations } from '../operations'
-import { SceneVersionConflictError, SceneWipeBlockedError } from '../storage/types'
+import {
+  SceneBaselineLockedError,
+  SceneVersionConflictError,
+  SceneWipeBlockedError,
+} from '../storage/types'
 import { ProtocolError, ProtocolErrorCode, throwMcpError } from './errors'
 
 export type LiveSyncStatus = 'published' | 'unbound' | 'events_unsupported'
@@ -34,6 +38,9 @@ const LIVE_SYNC_WARNINGS: Record<LiveSyncSkip, string> = {
   events_unsupported:
     'The change was applied to the in-memory session only: the attached scene store does not support live scene events, so nothing was persisted.',
 }
+
+export const BASELINE_LOCKED_REFUSAL =
+  'This project is the locked as-is house, so the change was refused and nothing was saved. To try an idea, make or open a variant (create_variant, switch_variant) and change that. Only when the person is recording how the real house is now (a room scan, a correction), call switch_variant with variant "baseline" and as_is_update true, then repeat the change.'
 
 /**
  * Payload fragment matching `liveSyncOutput`: the project the write reached, or `null` and a note
@@ -123,6 +130,16 @@ export async function publishLiveSceneSnapshot(
           : 'This write would leave the project empty, so it was blocked and not saved. Call load_scene before writing again. To empty the project on purpose, call clear_scene.',
         { sceneId: active.id, mutationApplied: false, sessionRestored: !!stored },
       )
+    }
+    if (error instanceof SceneBaselineLockedError) {
+      // The session goes back to the stored house, so the refused change does not linger in it.
+      const stored = await operations.loadStoredScene(active.id).catch(() => null)
+      if (stored) operations.loadJSON(stored.graph)
+      refuse('baseline_locked', BASELINE_LOCKED_REFUSAL, {
+        sceneId: active.id,
+        mutationApplied: false,
+        sessionRestored: !!stored,
+      })
     }
     if (error instanceof SceneVersionConflictError) {
       throwMcpError(ProtocolErrorCode.InvalidRequest, LIVE_SYNC_VERSION_CONFLICT, {

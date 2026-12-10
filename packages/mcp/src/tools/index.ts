@@ -89,7 +89,7 @@ export function registerTools(
   registerTemplateTools(server, operations)
   if (operations.hasStore) {
     registerSceneLifecycleTools(server, operations)
-    registerVariantTools(server, operations)
+    registerVariantTools(server, operations, sceneViews)
     registerPhotoToSceneTool(server, operations)
   }
 }

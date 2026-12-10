@@ -24,6 +24,7 @@ import {
   type PersistedSceneGraph,
   sceneGraphSignature,
 } from '@/lib/scene-signature'
+import { useLocalViewCapture } from '@/lib/use-local-view-capture'
 import { useThumbnailAutosave } from '@/lib/use-thumbnail-autosave'
 import { BuildTab } from './build-tab'
 import { EditorNavbar } from './editor-navbar'
@@ -33,6 +34,8 @@ import { EditorViewerToolbarLeft, EditorViewerToolbarRight } from './viewer-tool
 import { useWebXRFeature, useWebXRInstalled, WebXRFeatureRuntime } from './webxr-feature-gate'
 
 export interface SceneMeta {
+  /** Set on a design variant: the id of the as-is scene it belongs to. */
+  variantOf?: string
   id: string
   name: string
   projectId: string | null
@@ -195,6 +198,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   const vr = useWebXRFeature()
   useLocalArtifactStore()
   useThumbnailAutosave({ sceneId: meta.id, enabled: true })
+  useLocalViewCapture(meta.projectId ?? 'default')
   const router = useRouter()
   const searchParams = useSearchParams()
   const versionRef = useRef(meta.version)
@@ -207,6 +211,10 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   const suppressRemoteSaveUntilRef = useRef(0)
   const [conflict, setConflict] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  // Saves to a locked as-is house are refused unless the person has said this edit updates it.
+  const [asIsUpdate, setAsIsUpdate] = useState(false)
+  const asIsUpdateRef = useRef(asIsUpdate)
+  asIsUpdateRef.current = asIsUpdate
 
   const lightPreview = isLightPreviewQuery(searchParams)
 
@@ -274,7 +282,11 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
             'Content-Type': 'application/json',
             'If-Match': String(versionRef.current),
           },
-          body: JSON.stringify({ name: meta.name, graph }),
+          body: JSON.stringify({
+            name: meta.name,
+            graph,
+            ...(asIsUpdateRef.current ? { asIsUpdate: true } : {}),
+          }),
           // `keepalive` lets the request outlive a page unload (the autosave
           // flush on refresh/close). Browsers cap keepalive bodies at 64KB, so
           // only the unload flush opts in — normal debounced saves omit it and
@@ -294,6 +306,13 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
             return
           }
           setConflict(true)
+          return
+        }
+
+        if (response.status === 423) {
+          setSaveError(
+            'Not saved: the as-is house is locked. Make a variant for this idea, or switch on “Update as-is” if the real house changed.',
+          )
           return
         }
 
@@ -408,7 +427,15 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         disablePostFx={lightPreview}
         immersive={vr?.session ? vr.immersive : undefined}
         layoutVersion="v2"
-        navbarSlot={<EditorNavbar name={meta.name} onRename={handleRename} sceneId={meta.id} />}
+        navbarSlot={
+          <EditorNavbar
+            asIsUpdate={asIsUpdate}
+            name={meta.name}
+            onAsIsUpdateChange={setAsIsUpdate}
+            onRename={handleRename}
+            sceneId={meta.id}
+          />
+        }
         onLoad={handleLoad}
         onSave={handleSave}
         onThumbnailCapture={handleThumb}

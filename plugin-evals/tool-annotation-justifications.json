@@ -163,6 +163,19 @@
       }
     },
     {
+      "name": "branch_from_version",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Creates a new variant scene from an earlier version and loads it.",
+        "destructiveHint": "Adds a variant; existing scenes are untouched.",
+        "openWorldHint": "Reads and writes only the local Pascal scene store."
+      }
+    },
+    {
       "name": "check_collisions",
       "annotations": {
         "readOnlyHint": true,
@@ -186,6 +199,32 @@
         "readOnlyHint": "It is not read-only because it empties the project back to its default scaffold and saves it.",
         "destructiveHint": "The operation removes everything in the project except the site, building and level, on purpose.",
         "openWorldHint": "It operates on the connected Pascal scene or project service without accessing the public internet."
+      }
+    },
+    {
+      "name": "compare",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Only reads two states of a project and reports their differences.",
+        "destructiveHint": "Changes nothing.",
+        "openWorldHint": "Reads and writes only the local Pascal scene store."
+      }
+    },
+    {
+      "name": "compare_render",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Only reads two states of a project and renders a picture of each in a local headless editor.",
+        "destructiveHint": "Changes nothing.",
+        "openWorldHint": "Reads only the local Pascal scene store and the editor on this machine."
       }
     },
     {
@@ -319,6 +358,19 @@
       }
     },
     {
+      "name": "create_variant",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Creates a new variant scene and loads it.",
+        "destructiveHint": "Adds a variant; existing scenes are untouched.",
+        "openWorldHint": "Reads and writes only the local Pascal scene store."
+      }
+    },
+    {
       "name": "cut_floor_opening",
       "annotations": {
         "readOnlyHint": false,
@@ -355,6 +407,19 @@
         "readOnlyHint": "It is not read-only because it hides a Pascal project from public listings, or deletes a scene from a local store.",
         "destructiveHint": "A local store permanently removes the scene and its stored revisions; in Pascal the project is not deleted but leaves the public listings.",
         "openWorldHint": "It operates on the connected Pascal scene or project service without accessing the public internet."
+      }
+    },
+    {
+      "name": "delete_variant",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Deletes a variant scene.",
+        "destructiveHint": "The variant cannot be recovered.",
+        "openWorldHint": "Reads and writes only the local Pascal scene store."
       }
     },
     {
@@ -709,6 +774,32 @@
       }
     },
     {
+      "name": "list_variants",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Only lists a project's baseline and variants.",
+        "destructiveHint": "Changes nothing.",
+        "openWorldHint": "Reads and writes only the local Pascal scene store."
+      }
+    },
+    {
+      "name": "list_versions",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Only lists saved versions.",
+        "destructiveHint": "Changes nothing.",
+        "openWorldHint": "Reads and writes only the local Pascal scene store."
+      }
+    },
+    {
       "name": "load_scene",
       "annotations": {
         "readOnlyHint": false,
@@ -719,6 +810,19 @@
         "readOnlyHint": "It is not read-only because replaces the active in-memory scene with the selected persisted scene.",
         "destructiveHint": "Loading a persisted scene replaces the active in-memory scene and its current unsaved state.",
         "openWorldHint": "It operates on the connected Pascal scene or project service without accessing the public internet."
+      }
+    },
+    {
+      "name": "lock_baseline",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Sets the lock on the as-is house.",
+        "destructiveHint": "Changes whether later writes to the as-is house are accepted.",
+        "openWorldHint": "Reads and writes only the local Pascal scene store."
       }
     },
     {
@@ -758,6 +862,19 @@
         "readOnlyHint": "It reads resolved stair quantities and design diagnostics without writing scene state.",
         "destructiveHint": "It does not change, replace or delete authored geometry.",
         "openWorldHint": "It evaluates the connected scene with the shared core stair planner; it does not access the public internet."
+      }
+    },
+    {
+      "name": "merge_variant_into_baseline",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Writes a variant into the as-is house.",
+        "destructiveHint": "Changes the as-is house; history is kept.",
+        "openWorldHint": "Reads and writes only the local Pascal scene store."
       }
     },
     {
@@ -956,6 +1073,19 @@
       }
     },
     {
+      "name": "restore_version",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Saves an earlier version as a new version.",
+        "destructiveHint": "Changes what the scene currently shows; history is kept.",
+        "openWorldHint": "Reads and writes only the local Pascal scene store."
+      }
+    },
+    {
       "name": "rotate_zone",
       "annotations": {
         "readOnlyHint": false,
@@ -1125,6 +1255,19 @@
       }
     },
     {
+      "name": "switch_variant",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Replaces the session's loaded scene and can grant it as-is-update writes.",
+        "destructiveHint": "Discards the session's in-memory scene in favour of the stored one.",
+        "openWorldHint": "Reads and writes only the local Pascal scene store."
+      }
+    },
+    {
       "name": "undo",
       "annotations": {
         "readOnlyHint": false,
@@ -1135,6 +1278,19 @@
         "readOnlyHint": "It is not read-only because reverses a recorded change and mutates the active Pascal scene and history state.",
         "destructiveHint": "Reversing history changes the active scene and can remove changes currently present in it.",
         "openWorldHint": "It operates on the connected Pascal scene or project service without accessing the public internet."
+      }
+    },
+    {
+      "name": "unlock_baseline",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "justifications": {
+        "readOnlyHint": "Removes the lock on the as-is house.",
+        "destructiveHint": "Lets later writes change the as-is house.",
+        "openWorldHint": "Reads and writes only the local Pascal scene store."
       }
     },
     {

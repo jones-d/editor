@@ -28,6 +28,8 @@ const putSceneSchema = z.object({
    * wipe is silent while the deletion is recoverable from scene_revisions.
    */
   force: z.boolean().optional(),
+  /** The save knowingly changes the as-is house. A locked baseline refuses a save without it. */
+  asIsUpdate: z.boolean().optional(),
 })
 
 const patchSceneSchema = z.object({
@@ -124,6 +126,8 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       thumbnailUrl:
         parsed.data.thumbnailUrl === undefined ? existing.thumbnailUrl : parsed.data.thumbnailUrl,
       expectedVersion: expectedVersion ?? existing.version,
+      authorKind: 'editor',
+      ...(parsed.data.asIsUpdate ? { asIsUpdate: true } : {}),
     })
     return sceneApiJson(request, meta, {
       headers: { ETag: `"${meta.version}"` },
@@ -234,6 +238,13 @@ async function handleStoreError(
         ? { error: 'version_conflict' }
         : { error: 'version_conflict', currentVersion },
       { status: 409 },
+    )
+  }
+  if (code === 'baseline_locked') {
+    return sceneApiJson(
+      request,
+      { error: 'baseline_locked', details: (error as Error).message },
+      { status: 423 },
     )
   }
   if (code === 'not_found') {

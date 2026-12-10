@@ -10,6 +10,7 @@ import { version } from '../index'
 import { createPascalMcpServer } from '../server'
 import { createSceneStore, resolveDefaultDatabasePath } from '../storage'
 import { localGeometryScripts } from '../tools/local-geometry-scripts'
+import { localSceneViews } from '../tools/local-scene-views'
 import { connectHttp } from '../transports/http'
 import { connectStdio } from '../transports/stdio'
 
@@ -66,6 +67,7 @@ async function main(): Promise<void> {
       bridge,
       store,
       geometryScripts: localGeometryScripts(resolveDefaultDatabasePath()),
+      sceneViews: localSceneViews(),
     })
   }
 

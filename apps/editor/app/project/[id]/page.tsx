@@ -1,5 +1,6 @@
 import type { SceneGraph } from '@pascal-app/editor'
 import Link from 'next/link'
+import { redirect } from 'next/navigation'
 import { AppCard, PRIMARY_PILL } from '@/components/app-shell'
 import { SceneLoader, type SceneMeta } from '@/components/scene-loader'
 import { getSceneOperations } from '@/lib/scene-store-server'
@@ -16,9 +17,17 @@ async function fetchScene(id: string): Promise<SceneWithGraph | null> {
   return (await operations.loadStoredScene(id)) as SceneWithGraph | null
 }
 
-export default async function ScenePage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params
+export default async function ScenePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>
+  searchParams: Promise<{ edit?: string }>
+}) {
+  const [{ id }, { edit }] = await Promise.all([params, searchParams])
   const scene = await fetchScene(id)
+  // A variant opens on its before/after against the as-is house; `?edit=1` goes to the editor.
+  if (scene?.variantOf && edit !== '1') redirect(`/compare/${scene.variantOf}/${id}`)
 
   if (!scene) {
     return (

@@ -22,6 +22,7 @@ type Piece = {
   position: {
     x_m: number
     z_m: number
+    elevation_m: number
     rotation_deg: number
     level: string
     room: string | null
@@ -169,6 +170,64 @@ describe('furniture tools', () => {
     expect((operations.getNode(piece.id as never) as unknown as { colour: string }).colour).toBe(
       '#aabbcc',
     )
+  })
+
+  test('elevation_m raises a piece off the floor as position Y and never rescales it', async () => {
+    const floor = await ok<Piece>('create_furniture', { ...sofa, room: roomId })
+    expect(floor.position.elevation_m).toBe(0)
+
+    const cupboard = {
+      name: 'Wall cupboard',
+      kind: 'box',
+      width_cm: 80,
+      depth_cm: 35,
+      height_cm: 70,
+    }
+    const piece = await ok<Piece>('create_furniture', {
+      ...cupboard,
+      room: roomId,
+      x_m: 1,
+      z_m: 1,
+      elevation_m: 1.4,
+    })
+    expect(piece.position).toMatchObject({ x_m: 1, z_m: 1, elevation_m: 1.4 })
+    const stored = () =>
+      operations.getNode(piece.id as never) as unknown as {
+        position: [number, number, number]
+        width_cm: number
+        depth_cm: number
+        height_cm: number
+      }
+    expect(stored().position).toEqual([1, 1.4, 1])
+    expect(stored()).toMatchObject({ width_cm: 80, depth_cm: 35, height_cm: 70 })
+
+    // Other edits keep the elevation; elevation edits keep everything else.
+    const moved = await ok<Piece>('update_furniture', { id: piece.id, x_m: 2 })
+    expect(moved.position).toMatchObject({ x_m: 2, z_m: 1, elevation_m: 1.4 })
+    const raised = await ok<Piece>('update_furniture', { id: piece.id, elevation_m: 0.85 })
+    expect(raised.position).toMatchObject({ x_m: 2, z_m: 1, elevation_m: 0.85 })
+    expect(raised.footprint).toEqual(moved.footprint)
+    expect(stored().position).toEqual([2, 0.85, 1])
+    expect(stored()).toMatchObject({ width_cm: 80, depth_cm: 35, height_cm: 70 })
+    const lowered = await ok<Piece>('update_furniture', { id: piece.id, elevation_m: 0 })
+    expect(lowered.position.elevation_m).toBe(0)
+
+    const listed = await ok<{ furniture: Piece[] }>('list_furniture', {})
+    expect(listed.furniture.map((entry) => entry.position.elevation_m).sort()).toEqual([0, 0])
+    expect(operations.validateScene().valid).toBe(true)
+  })
+
+  test('elevation_m below the floor is refused and nothing is written', async () => {
+    expect(await refused('create_furniture', { ...sofa, elevation_m: -0.1 })).toContain(
+      'elevation_m must be 0 or more',
+    )
+    expect(operations.findNodes({ type: 'parametric-furniture' as never })).toHaveLength(0)
+    const piece = await ok<Piece>('create_furniture', { ...sofa, elevation_m: 0.5 })
+    expect(await refused('update_furniture', { id: piece.id, elevation_m: -1 })).toContain(
+      'elevation_m must be 0 or more',
+    )
+    const node = operations.getNode(piece.id as never) as unknown as { position: number[] }
+    expect(node.position[1]).toBe(0.5)
   })
 
   test('create_furniture warns when the footprint leaves the named room', async () => {
