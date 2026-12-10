@@ -124,7 +124,7 @@ export function ComparePane({
     const onPlan = (event: Event) => {
       const detail = (event as CustomEvent<FloorplanViewEventDetail>).detail
       const key = JSON.stringify(detail)
-      if (key === appliedPlan.current) return
+      if (key === appliedPlan.current || !leads()) return
       appliedPlan.current = key
       post({ source: 'pascal-pane', type: 'plan', plan: detail })
     }
@@ -132,10 +132,13 @@ export function ComparePane({
     return () => window.removeEventListener(FLOORPLAN_VIEW_EVENT, onPlan)
   }, [])
 
+  useLeadTracking(role)
+
   useHostMessages((message) => {
     if (message.type === 'highlights') setHighlights(message.highlights)
     else if (message.type === 'plan') {
       appliedPlan.current = JSON.stringify(message.plan)
+      markFollowed()
       window.dispatchEvent(new CustomEvent(FLOORPLAN_VIEW_SET_EVENT, { detail: message.plan }))
     } else if (message.type === 'view') applyView(message.view, setStage)
   })
@@ -203,6 +206,41 @@ function samePose(a: CameraPose | null, b: CameraPose): boolean {
  * Reports this pane's camera whenever it moves and applies the other pane's. A pose applied from
  * the host reads back as unchanged on the next frame, so the two never echo.
  */
+/**
+ * Which pane's view is passed on. Applying a view received from the other pane changes this one's
+ * too, and passing that back makes the two chase each other, so only one side leads at a time:
+ * the pane the person is handling, else "after" unless it is itself being led.
+ */
+const LEAD_MS = 1200
+const lead = { role: 'after' as PaneRole, input: 0, followed: 0 }
+const markInput = () => {
+  lead.input = performance.now()
+}
+const markFollowed = () => {
+  lead.followed = performance.now()
+}
+function leads(): boolean {
+  const now = performance.now()
+  if (now - lead.input < LEAD_MS) return true
+  return lead.role === 'after' && now - lead.followed > LEAD_MS
+}
+function useLeadTracking(role: PaneRole) {
+  useEffect(() => {
+    lead.role = role
+    const onMove = (event: PointerEvent) => {
+      if (event.buttons !== 0 || document.pointerLockElement) markInput()
+    }
+    const options = { capture: true, passive: true }
+    const events = ['pointerdown', 'wheel', 'keydown', 'touchstart', 'touchmove'] as const
+    for (const name of events) window.addEventListener(name, markInput, options)
+    window.addEventListener('pointermove', onMove, options)
+    return () => {
+      for (const name of events) window.removeEventListener(name, markInput, options)
+      window.removeEventListener('pointermove', onMove, options)
+    }
+  }, [role])
+}
+
 function CameraLink() {
   const camera = useThree((state) => state.camera)
   const controls = useThree((state) => state.controls) as CameraControlsImpl | null
@@ -218,6 +256,7 @@ function CameraLink() {
     }
     if (message.type !== 'camera') return
     const { pose } = message
+    markFollowed()
     lastPose.current = pose
     if (pose.target && controls) {
       followed.current = null
@@ -247,6 +286,7 @@ function CameraLink() {
     }
     if (!walking && controls) pose.target = controls.getTarget(target).toArray() as never
     if (samePose(lastPose.current, pose)) return
+    if (!walking && !leads()) return
     lastPose.current = pose
     post({ source: 'pascal-pane', type: 'camera', pose })
   })
