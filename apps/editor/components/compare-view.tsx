@@ -60,6 +60,9 @@ export function CompareView({
   const [listOpen, setListOpen] = useState(true)
   const [wholeHouse, setWholeHouse] = useState(false)
   const [reload, setReload] = useState(0)
+  const lastEvent = useRef<Record<string, number>>({})
+  const { id: beforeId, version: beforeVersion } = before
+  const { id: afterId, version: afterVersion } = after
 
   const send = useCallback((frame: HTMLIFrameElement | null, message: HostMessage) => {
     frame?.contentWindow?.postMessage(message, window.location.origin)
@@ -120,18 +123,20 @@ export function CompareView({
   // Either side being saved (a drag in the editor, a chat edit, an as-is update flowing into the
   // variant) refreshes the comparison.
   useEffect(() => {
-    if (before.version && after.version) return
-    const sources = [before, after]
-      .filter((side) => !side.version)
-      .map((side) => {
-        const source = new EventSource(`/api/scenes/${side.id}/events`)
-        let first = true
-        source.addEventListener('scene', () => {
-          // The stream opens by replaying the current state.
-          if (first) {
-            first = false
-            return
-          }
+    const sources = [
+      [beforeId, beforeVersion],
+      [afterId, afterVersion],
+    ]
+      .filter(([, version]) => !version)
+      .map(([id]) => {
+        const source = new EventSource(`/api/scenes/${id}/events`)
+        source.addEventListener('scene', (event) => {
+          // The stream replays the current state each time it opens or reconnects: only an event
+          // newer than the last one seen is a change.
+          const eventId = Number((event as MessageEvent).lastEventId)
+          const seen = lastEvent.current[id as string]
+          lastEvent.current[id as string] = Math.max(seen ?? 0, eventId)
+          if (seen === undefined || eventId <= seen) return
           setReload((count) => count + 1)
           router.refresh()
         })
@@ -140,7 +145,7 @@ export function CompareView({
     return () => {
       for (const source of sources) source.close()
     }
-  }, [before, after, router])
+  }, [beforeId, beforeVersion, afterId, afterVersion, router])
 
   const setStage = (stage: ViewState['stage']) => {
     const message: HostMessage = { source: 'pascal-compare', type: 'view', view: { stage } }
