@@ -215,6 +215,29 @@ function MobileMultiPanelLayer({
   )
 }
 
+/** A room's card on a phone: in the sheet, like every other card, not loose over the canvas. */
+function MobileRoomSheet({
+  zoneId,
+  onClose,
+  children,
+}: {
+  zoneId: string
+  onClose: () => void
+  children: React.ReactNode
+}) {
+  const i18n = usePascalI18n()
+  const name = useScene((s) => s.nodes[zoneId as AnyNodeId]?.name ?? '')
+  return (
+    <MobilePanelSheet
+      onClose={onClose}
+      open
+      title={name.trim() || i18n._({ id: 'editor.panels.roomPanel.room', message: 'Room' })}
+    >
+      {children}
+    </MobilePanelSheet>
+  )
+}
+
 export function PanelManager({
   inspectorFooter,
   multiSelectionFooter,
@@ -297,15 +320,30 @@ export function PanelManager({
   )
 
   function renderPanel() {
-    if (room && selectedIds.length === 0) return <RoomPanel room={room} />
+    if (room && selectedIds.length === 0) {
+      return isMobile ? (
+        <MobileRoomSheet onClose={() => useEditor.getState().clearRoom()} zoneId={room.zoneId}>
+          <RoomPanel room={room} />
+        </MobileRoomSheet>
+      ) : (
+        <RoomPanel room={room} />
+      )
+    }
     if (selectedNodeType === 'floor-opening' && selectedIds[0])
       return <FloorOpeningPanel key={selectedIds[0]} openingId={selectedIds[0]} />
     if (zoneRoom && panelZoneId) {
       const closeZone = () => setSelection({ selectedIds: [], zoneId: null })
-      return zoneRoom.record ? (
+      const panel = zoneRoom.record ? (
         <RoomPanel onClose={closeZone} room={zoneRoom.record} />
       ) : (
         <OpenRoomPanel key={panelZoneId} onClose={closeZone} zoneId={panelZoneId} />
+      )
+      return isMobile ? (
+        <MobileRoomSheet onClose={closeZone} zoneId={panelZoneId}>
+          {panel}
+        </MobileRoomSheet>
+      ) : (
+        panel
       )
     }
 

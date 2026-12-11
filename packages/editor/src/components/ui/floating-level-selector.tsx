@@ -579,6 +579,8 @@ export function FloatingLevelSelector() {
   const locale = useLocale()
   // Desktop's view bar is a row above the stage; mobile's floats over it.
   const isMobile = useIsMobile()
+  // A phone has no room for the whole stack: it shows the floor you are on until tapped.
+  const [expanded, setExpanded] = useState(false)
   const selectedBuildingId = useViewer((s) => s.selection.buildingId)
   const levelId = useViewer((s) => s.selection.levelId)
   const setSelection = useViewer((s) => s.setSelection)
@@ -768,7 +770,8 @@ export function FloatingLevelSelector() {
 
   if (levels.length === 0) return null
 
-  const reversedLevels = [...levels].reverse()
+  const collapsed = isMobile && !expanded && levels.some((level) => level.id === levelId)
+  const reversedLevels = [...levels].reverse().filter((level) => !collapsed || level.id === levelId)
   const sortableLevelIds = reversedLevels.map((level) => level.id)
 
   const addButtonClass =
@@ -782,7 +785,7 @@ export function FloatingLevelSelector() {
       >
         <div className="relative">
           {/* Floating + at top edge: a floor on top, under the roof level when one tops the stack */}
-          {!draggingLevelId && (
+          {!draggingLevelId && !collapsed && (
             <button
               className={cn(addButtonClass, 'top-0 -translate-y-1/2')}
               // A stable hook for host-app onboarding to point at. Static, and
@@ -797,7 +800,7 @@ export function FloatingLevelSelector() {
           )}
 
           {/* Floating + at bottom edge */}
-          {!draggingLevelId && (
+          {!draggingLevelId && !collapsed && (
             <button
               className={cn(addButtonClass, 'bottom-0 translate-y-1/2')}
               onClick={handleAddBelow}
@@ -847,6 +850,8 @@ export function FloatingLevelSelector() {
                         onRequestDelete={() => setDeletingLevel(level)}
                         onSetGround={() => handleSetGround(level.id)}
                         onSelect={() => {
+                          setExpanded(collapsed)
+                          if (collapsed) return
                           if (!isSelected) markPerfAction('level-switch', level.id)
                           setSelection(
                             resolvedBuildingId
@@ -867,7 +872,7 @@ export function FloatingLevelSelector() {
                         </button>
                       )}
                     </div>
-                    {ground?.levelId === level.id && !draggingLevelId && (
+                    {ground?.levelId === level.id && !draggingLevelId && !collapsed && (
                       <GroundLine ground={ground} onSeat={() => handleSetGround(level.id)} />
                     )}
                     </Fragment>

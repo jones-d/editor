@@ -1393,7 +1393,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
                 isVersionPreviewMode={isVersionPreviewMode}
               />
               {!isVersionPreviewMode && <PointAskLayer />}
-              {!showLoader && isCameraControlsHintVisible && !isFirstPersonMode ? (
+              {!showLoader && isCameraControlsHintVisible && !isFirstPersonMode && !isMobile ? (
                 <ViewerCanvasControlsHint
                   belowTopMenu={hintBelowTopMenu}
                   onDismiss={dismissCameraControlsHint}
