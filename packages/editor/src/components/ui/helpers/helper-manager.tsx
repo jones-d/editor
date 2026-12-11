@@ -11,7 +11,7 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useIsMobile } from '@pascal-app/viewer/ui'
+import { useIsMobile, useIsTouch } from '@pascal-app/viewer/ui'
 import {
   AXIS_MOVE_DRAG_LABEL,
   type ContextualShortcutHint,
@@ -382,6 +382,7 @@ export function HelperManager() {
   )
   const selectedIds = useViewer((s) => s.selection.selectedIds)
   const isMobile = useIsMobile()
+  const isTouch = useIsTouch()
   const modifiers = useActiveModifierKeys()
   const selectedNodes = useScene(
     useShallow((s) =>
@@ -450,7 +451,7 @@ export function HelperManager() {
   }, [modifiers.command, modifiers.shift, selectedNodes])
 
   // Helpers are keyboard-driven hints (Esc, R, etc.) — irrelevant on touch.
-  if (isMobile) return null
+  if (isMobile || isTouch) return null
 
   // First-person walkthrough has its own HUD; editor shortcut hints (e.g. the
   // Ctrl multi-select hint — Ctrl is crouch there) don't apply while walking.

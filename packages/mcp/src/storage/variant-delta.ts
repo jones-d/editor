@@ -326,12 +326,21 @@ export function applyDelta(base: LooseGraph, delta: VariantDelta): ApplyResult {
     for (const [entryId, entry] of Object.entries(table.set)) current[entryId] = clone(entry)
     graph[key] = current
   }
-  for (const [key, value] of Object.entries(delta.values)) graph[key] = clone(value)
+  for (const [key, value] of Object.entries(delta.values)) {
+    // `null` records a key the variant does not have; the scene format has no null values.
+    if (value === null) delete graph[key]
+    else graph[key] = clone(value)
+  }
 
-  // References to nodes that are not in the variant would break the scene; drop them.
+  // References to nodes that are not in the variant would break the scene; drop them. A root the
+  // as-is house gained after the variant listed its own roots is still a root here.
   const roots = graph.rootNodeIds
-  if (Array.isArray(roots))
-    graph.rootNodeIds = roots.filter((id) => typeof id === 'string' && !!nodes[id])
+  if (Array.isArray(roots)) {
+    const baseRoots = Array.isArray(base.rootNodeIds) ? base.rootNodeIds : []
+    graph.rootNodeIds = [...new Set([...roots, ...baseRoots])].filter(
+      (id) => typeof id === 'string' && !!nodes[id],
+    )
+  }
   if (isPlainObject(graph.collections)) {
     for (const entry of Object.values(graph.collections)) {
       if (isPlainObject(entry) && Array.isArray(entry.nodeIds)) {

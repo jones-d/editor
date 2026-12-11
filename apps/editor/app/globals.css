@@ -205,3 +205,11 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Controls that appear on hover (row actions, reorder grips) can never be reached with a finger:
+   on a touch screen they are simply shown. */
+@media (pointer: coarse) {
+  [class*='group-hover'][class*=':opacity-100'] {
+    opacity: 1;
+  }
+}

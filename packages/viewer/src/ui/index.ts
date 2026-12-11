@@ -111,7 +111,7 @@ export {
   FLOORPLAN_VIEW_SET_EVENT,
   type FloorplanViewEventDetail,
 } from './floorplan/floorplan-preview-geometry'
-export { useIsMobile } from './hooks/use-mobile'
+export { useIsMobile, useIsTouch } from './hooks/use-mobile'
 export {
   belowGradeShown,
   followBelowGrade,

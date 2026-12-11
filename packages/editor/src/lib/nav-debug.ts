@@ -43,12 +43,14 @@ export function installNavDebug(): void {
     window.addEventListener(
       type,
       (event) => {
-        const e = event as WheelEvent & { scale?: number; rotation?: number }
+        const e = event as WheelEvent & { scale?: number; rotation?: number; wheelDeltaY?: number }
         const target = event.target instanceof Element ? event.target.tagName.toLowerCase() : '?'
         window.__pascalNavDebug?.(`raw:${type}`, {
           target,
           dx: e.deltaX ?? 0,
           dy: e.deltaY ?? 0,
+          wdy: e.wheelDeltaY ?? '-',
+          mode: e.deltaMode ?? '-',
           ctrl: e.ctrlKey,
           scale: e.scale ?? '-',
           rot: e.rotation ?? '-',

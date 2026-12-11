@@ -74,13 +74,13 @@ import {
   DRONE_SLOW_MULTIPLIER,
   type DroneLook,
   dollyDrone,
-  isZoomWheel,
   seedDroneLook,
   stepDroneFlight,
   turnFirstPersonLook,
   wheelDollyMetres,
 } from '../../lib/drone-flight'
 import { setSurfaceRaycastLayers } from '../../lib/layers'
+import { createWheelClassifier } from '../../lib/trackpad-wheel'
 import { isTypingTarget } from '../../lib/typing-target'
 import {
   consumeWalkthroughClose,
@@ -1543,13 +1543,26 @@ function LiveWalkthroughSession({
       document.pointerLockElement === canvas ||
       (target instanceof Node && (canvas.parentElement ?? canvas).contains(target))
     const isDrone = () => useViewer.getState().walkthroughMovement === 'drone'
+    // The same reading of the wheel as the orbit view: one swipe stays one gesture to its end.
+    const classifyWheel = createWheelClassifier()
     const handleWheel = (event: WheelEvent) => {
       if (!overView(event.target) || hostRef.current.paused) return
       event.preventDefault()
+      const gesture = classifyWheel({
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        deltaMode: event.deltaMode,
+        ctrlKey: event.ctrlKey,
+        shiftKey: false,
+        altKey: false,
+        wheelDeltaY: (event as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY,
+        timeStamp: event.timeStamp,
+      })
+      const zoom = gesture === 'pinch' || gesture === 'mouse-wheel'
       ;(
         window as Window & { __pascalNavDebug?: (s: string, d: object) => void }
-      ).__pascalNavDebug?.('walkthrough:wheel', { zoom: isZoomWheel(event), drone: isDrone() })
-      if (isZoomWheel(event)) {
+      ).__pascalNavDebug?.('walkthrough:wheel', { zoom, drone: isDrone() })
+      if (zoom) {
         if (isDrone()) dollyDrone(camera, lookRef.current, wheelDollyMetres(event))
         return
       }

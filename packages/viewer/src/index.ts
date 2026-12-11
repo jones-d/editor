@@ -353,6 +353,7 @@ export {
   stampPascalTextureRef,
   textureMapForSlot,
 } from './lib/texture-reference'
+export * from './lib/trackpad-wheel'
 export { packNormalToRGB, unpackRGBToNormal } from './lib/tsl-compat'
 export { isTypingTarget } from './lib/typing-target'
 export {

@@ -15,8 +15,12 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
+  createWheelClassifier,
   GRID_LAYER,
   getLevelPresentationY,
+  isApplePlatform,
+  pinchDollyDelta,
+  readWheelPreference,
   useSceneGroundReplacement,
   useViewer,
   ZONE_LAYER,
@@ -72,12 +76,6 @@ import {
 } from '../../lib/orbit-floor-clearance'
 import { orbitNearPlane } from '../../lib/orbit-near-plane'
 import { editorOwnsOneFingerDrag } from '../../lib/touch-gesture-priority'
-import {
-  createWheelClassifier,
-  isApplePlatform,
-  pinchDollyDelta,
-  readWheelPreference,
-} from '../../lib/trackpad-wheel'
 import useEditor, { takePreviewCameraRestore } from '../../store/use-editor'
 import {
   useActiveHandleDrag,
@@ -163,8 +161,6 @@ const transitionFreezeTarget = new Vector3()
 const keyboardPanSpherical = new Spherical()
 /** Mouse/touch orbit speed (camera-controls default 1): slower for precise looks. */
 const ORBIT_ROTATE_SPEED = 0.6
-/** Pinch-to-zoom speed on touch screens (camera-controls default 1). */
-const TOUCH_DOLLY_SPEED = 0.6
 // In 2D-only view the canvas is paused, so the floor plan drives WASD, orbit and
 // top view itself (`floorplan-panel.tsx`) and the camera stands down.
 const planOwnsNavigation = () => visibleScene(useEditor.getState()) === '2d'
@@ -1430,8 +1426,10 @@ export const CustomCameraControls = ({
         (touch) => (touch as Touch & { touchType?: string }).touchType !== 'stylus',
       )
     let twoFinger: ReturnType<typeof createTwoFingerTracker> | null = null
+    let fingersDown = 0
     const onTouchStart = (event: TouchEvent) => {
       const fingers = fingerTouches(event)
+      fingersDown = fingers.length
       const [a, b] = fingers
       twoFinger =
         fingers.length === 2 &&
@@ -1454,7 +1452,8 @@ export const CustomCameraControls = ({
       applyMapStep(control, step, (a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2)
     }
     const onTouchEnd = (event: TouchEvent) => {
-      if (fingerTouches(event).length !== 2) twoFinger = null
+      fingersDown = fingerTouches(event).length
+      if (fingersDown !== 2) twoFinger = null
     }
 
     // Safari trackpad pinch and twist. Touch screens fire these too; the touch listener
@@ -1485,7 +1484,7 @@ export const CustomCameraControls = ({
       const control = inNavigationSurface(event.target)
       if (!(control && lastGesture)) return
       event.preventDefault()
-      if (twoFinger) return
+      if (fingersDown > 0) return
       const scale = gesture.scale ?? 1
       const rotation = gesture.rotation ?? 0
       const rect = gl.domElement.getBoundingClientRect()
@@ -1937,12 +1936,6 @@ export const CustomCameraControls = ({
   // target on (infinity dolly), so the eye goes right up to a window's trim
   // or through a doorway rather than stopping short of the orbit's pivot.
   // Preset capture frames a single small subtree and orbits it closer still.
-  // A finger pinch covers far more distance per gesture than a wheel notch; on a touch
-  // screen (iPad, phone) the full-speed dolly overshoots, so it is eased.
-  const touchDollySpeed =
-    typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
-      ? TOUCH_DOLLY_SPEED
-      : 1
   const isPresetCapture = captureMode.mode === 'preset'
   const minDistance = isPresetCapture ? 0.25 : 0.5
   // Over modeled or mapped surroundings (a neighbourhood instead of the
@@ -1957,7 +1950,6 @@ export const CustomCameraControls = ({
   return (
     <CameraControls
       azimuthRotateSpeed={ORBIT_ROTATE_SPEED}
-      dollySpeed={touchDollySpeed}
       dollyToCursor
       makeDefault
       maxDistance={maxDistance}

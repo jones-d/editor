@@ -585,6 +585,9 @@ export class SqliteSceneStore implements SceneStore {
           `Scene "${safeId}" version mismatch: expected ${opts.expectedVersion}, got ${existing.version}`,
         )
       }
+      if (!opts.asIsUpdate && this.lockedIn(db, safeId)) {
+        throw new SceneBaselineLockedError(BASELINE_LOCKED_MESSAGE)
+      }
 
       const now = new Date().toISOString()
       const nextVersion = existing.version + 1
@@ -873,10 +876,18 @@ export class SqliteSceneStore implements SceneStore {
       if (!scene) continue
       const { graph, conflicts } = applyDelta(base, JSON.parse(variant.delta_json) as VariantDelta)
       const graphJson = JSON.stringify(graph)
-      const stored = [
+      const every = [
         ...(JSON.parse(variant.conflicts_json) as StoredConflict[]),
         ...conflicts.map((conflict) => ({ ...conflict, at: now, baselineVersion })),
-      ].slice(-MAX_STORED_CONFLICTS)
+      ]
+      // A dropped change survives only in its conflict record, so the cap never takes those.
+      let spare = MAX_STORED_CONFLICTS
+      const stored = every
+        .reduceRight<StoredConflict[]>((kept, conflict) => {
+          if (conflict.dropped || spare-- > 0) kept.push(conflict)
+          return kept
+        }, [])
+        .reverse()
       db.query(
         `UPDATE scene_variants
             SET delta_json = ?, baseline_version = ?, conflicts_json = ?, updated_at = ?

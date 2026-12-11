@@ -42,6 +42,7 @@ import {
   TooltipContent,
   TooltipTrigger,
   useIsMobile,
+  useIsTouch,
   useViewerFloorDisplay,
   ViewerHoverLabel,
   ViewerSelectionManager,
@@ -1259,6 +1260,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
   const isCaptureMode = useEditor((s) => s.isCaptureMode)
   const textures = useViewer((s) => s.textures)
   const isMobile = useIsMobile()
+  const isTouch = useIsTouch()
   const planOnRight = layout.split && layout.panes[1] === VIEW_2D
   useUnitFocusRules()
   const wholeBuilding = useEditor((s) =>
@@ -1393,7 +1395,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
                 isVersionPreviewMode={isVersionPreviewMode}
               />
               {!isVersionPreviewMode && <PointAskLayer />}
-              {!showLoader && isCameraControlsHintVisible && !isFirstPersonMode && !isMobile ? (
+              {!showLoader && isCameraControlsHintVisible && !isFirstPersonMode && !isTouch ? (
                 <ViewerCanvasControlsHint
                   belowTopMenu={hintBelowTopMenu}
                   onDismiss={dismissCameraControlsHint}

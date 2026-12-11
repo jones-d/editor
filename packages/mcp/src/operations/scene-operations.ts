@@ -210,6 +210,8 @@ class SceneOperationsFacade implements SceneOperations {
   }
 
   setActiveScene(meta: ActiveSceneMeta): void {
+    // Leave to update a locked as-is house is for the project it was given on.
+    if (this.getActiveScene()?.id !== meta.id) this.asIsUpdate = false
     this.requireBridge().setActiveScene(meta)
   }
 
@@ -424,7 +426,11 @@ class SceneOperationsFacade implements SceneOperations {
     newName: string,
     options?: SceneMutateOptions,
   ): Promise<SceneMeta> {
-    return this.requireStore().rename(id, newName, options)
+    return this.requireStore().rename(
+      id,
+      newName,
+      this.asIsUpdate ? { ...options, asIsUpdate: true } : options,
+    )
   }
 
   async appendSceneEvent(options: SceneEventAppendOptions): Promise<SceneEvent | null> {

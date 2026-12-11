@@ -170,14 +170,3 @@ export function wheelDollyMetres(event: { deltaY: number; ctrlKey: boolean }): n
   const perUnit = event.ctrlKey ? 0.06 : 0.012
   return Math.max(-3, Math.min(3, -event.deltaY * perUnit))
 }
-
-/** A wheel event that zooms (pinch, or a mouse wheel's vertical-only notches) and not a two-finger scroll. */
-export function isZoomWheel(event: {
-  deltaX: number
-  deltaY: number
-  deltaMode: number
-  ctrlKey: boolean
-}): boolean {
-  if (event.ctrlKey || event.deltaMode !== 0) return true
-  return event.deltaX === 0 && Math.abs(event.deltaY) >= 50 && Number.isInteger(event.deltaY)
-}

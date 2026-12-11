@@ -73,7 +73,13 @@ import {
   worldToFloorplanLocalPoint,
 } from '@pascal-app/core'
 import { useSegmentDraftChain, useWallSnapIndicator } from '@pascal-app/editor'
-import { getSceneTheme, useViewer } from '@pascal-app/viewer'
+import {
+  createWheelClassifier,
+  getSceneTheme,
+  isApplePlatform,
+  readWheelPreference,
+  useViewer,
+} from '@pascal-app/viewer'
 import {
   createFloorplanNavigationSyncScheduler,
   FloorplanCompassButton,
@@ -156,11 +162,6 @@ import { enterBuildingFromPlanHit } from '../../lib/selection-routing'
 import { sfxEmitter } from '../../lib/sfx-bus'
 import { SITE_BOUNDARY_DRAG_LABEL, siteBoundaryHandlesEnabled } from '../../lib/site-boundary'
 import { resolveSlabPlanPointSnap } from '../../lib/slab-plan-snap'
-import {
-  createWheelClassifier,
-  isApplePlatform,
-  readWheelPreference,
-} from '../../lib/trackpad-wheel'
 import {
   cancelPendingZonePaint,
   focusedUnitNode,

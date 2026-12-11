@@ -81,6 +81,21 @@ export function ComparePane({
   const appliedPlan = useRef<string | null>(null)
   const changedBounds = useRef<Bounds | null>(null)
   const startPlace = useRef<TourPlace | null>(null)
+  const [visible, setVisible] = useState(true)
+  const [contextLost, setContextLost] = useState(false)
+  const touringNow = useRef(touring)
+  touringNow.current = touring
+
+  // What the comparison sets here (walls, camera) is for this page only: the editor's own
+  // saved preferences live in the same store and are left as they were.
+  useEffect(() => {
+    const { storage } = useViewer.persist.getOptions()
+    if (storage) useViewer.persist.setOptions({ storage: { ...storage, setItem: () => {} } })
+  }, [])
+
+  useEffect(() => {
+    if (sceneReady) post({ source: 'pascal-pane', type: 'scene-ready' })
+  }, [sceneReady])
 
   useEffect(() => {
     useScene.getState().unloadScene()
@@ -133,13 +148,16 @@ export function ComparePane({
       appliedPlan.current = JSON.stringify(message.plan)
       markFollowed()
       window.dispatchEvent(new CustomEvent(FLOORPLAN_VIEW_SET_EVENT, { detail: message.plan }))
-    } else if (message.type === 'view') applyView(message.view, setStage, setTouring, startPlace)
+    } else if (message.type === 'view') {
+      if (message.view.visible !== undefined) setVisible(message.view.visible)
+      applyView(message.view, setStage, setTouring, startPlace, touringNow.current)
+    }
   })
 
   const planCss = useMemo(() => planHighlightCss(highlights, role), [highlights, role])
 
   return (
-    <div className="dark relative h-screen w-screen overflow-hidden bg-neutral-100 text-foreground">
+    <div className="dark relative h-dvh w-screen overflow-hidden bg-neutral-100 text-foreground">
       <style>{planCss}</style>
       {loaded && (
         <ViewerStage
@@ -154,6 +172,7 @@ export function ComparePane({
             defaultRender={{ shading: 'rendered' }}
             onSceneReadyChange={setSceneReady}
             renderContext="viewer"
+            renderPaused={!visible && sceneReady}
             sceneReadyKey={id}
             selectionManager="custom"
             useBvh={false}
@@ -172,6 +191,7 @@ export function ComparePane({
             {!touring && stage === '3d' && sceneReady && <EnterOnClick onEnter={enterTour} />}
             <EmbedCameraControls sceneReady={sceneReady} selectable={false} />
             <CameraLink />
+            <ContextLossWatch onChange={setContextLost} />
             <HighlightBoxes
               changedBounds={changedBounds}
               highlights={highlights}
@@ -180,6 +200,27 @@ export function ComparePane({
             />
           </Viewer>
         </ViewerStage>
+      )}
+      {contextLost ? (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-neutral-900/80 text-sm text-white">
+          <p>This view ran out of graphics memory.</p>
+          <button
+            className="min-h-11 rounded-full bg-white px-5 font-medium text-neutral-900"
+            onClick={() => window.location.reload()}
+            type="button"
+          >
+            Load it again
+          </button>
+        </div>
+      ) : (
+        !sceneReady && (
+          <p
+            className="pointer-events-none absolute top-1/2 left-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/70 px-4 py-1.5 text-white text-xs"
+            role="status"
+          >
+            Loading the model…
+          </p>
+        )
       )}
     </div>
   )
@@ -194,12 +235,17 @@ function applyView(
   setStage: (stage: '3d' | '2d') => void,
   setTouring: (touring: boolean) => void,
   startPlace: { current: TourPlace | null },
+  touring: boolean,
 ) {
   const viewer = useViewer.getState()
   if (view.stage) setStage(view.stage)
   if (view.tour !== undefined) {
     startPlace.current = view.place ?? null
     setTouring(view.tour)
+  } else if (touring && !tour.active) {
+    // The walk is on but the model is still loading: start in the room asked for meanwhile.
+    if (view.place) startPlace.current = view.place
+    return
   } else if (tour.active) {
     if (view.place) tour.goTo?.(view.place)
     else if (view.levelId) tour.goToLevel?.(view.levelId)
@@ -290,6 +336,20 @@ function CameraLink() {
   })
 
   useFrame(() => {
+    const last = lastPose.current
+    if (
+      last &&
+      tour.active === !last.target &&
+      Math.abs(camera.position.x - last.position[0]) < POSE_EPSILON &&
+      Math.abs(camera.position.y - last.position[1]) < POSE_EPSILON &&
+      Math.abs(camera.position.z - last.position[2]) < POSE_EPSILON &&
+      Math.abs(camera.quaternion.x - last.quaternion[0]) < POSE_EPSILON &&
+      Math.abs(camera.quaternion.y - last.quaternion[1]) < POSE_EPSILON &&
+      Math.abs(camera.quaternion.z - last.quaternion[2]) < POSE_EPSILON &&
+      Math.abs(camera.quaternion.w - last.quaternion[3]) < POSE_EPSILON &&
+      Math.abs(camera.zoom - last.zoom) < POSE_EPSILON
+    )
+      return
     const pose: CameraPose = {
       position: camera.position.toArray() as CameraPose['position'],
       quaternion: camera.quaternion.toArray() as CameraPose['quaternion'],
@@ -305,6 +365,22 @@ function CameraLink() {
     post({ source: 'pascal-pane', type: 'camera', pose })
   })
 
+  return null
+}
+
+/** iOS takes a WebGL context away when two heavy views run short of memory. */
+function ContextLossWatch({ onChange }: { onChange: (lost: boolean) => void }) {
+  const canvas = useThree((state) => state.gl.domElement)
+  useEffect(() => {
+    const onLost = () => onChange(true)
+    const onRestored = () => onChange(false)
+    canvas.addEventListener('webglcontextlost', onLost)
+    canvas.addEventListener('webglcontextrestored', onRestored)
+    return () => {
+      canvas.removeEventListener('webglcontextlost', onLost)
+      canvas.removeEventListener('webglcontextrestored', onRestored)
+    }
+  }, [canvas, onChange])
   return null
 }
 

@@ -51,6 +51,7 @@ export function useLocalViewCapture(projectId: string) {
       new Promise<LocalViewResult>((resolve, reject) => {
         const requestId = `local-view-${Date.now().toString(36)}-${++count}`
         const stop = () => {
+          window.clearTimeout(giveUp)
           emitter.off('snapshot:captured', onCaptured)
           emitter.off('snapshot:capture-failed', onFailed)
         }
@@ -74,6 +75,10 @@ export function useLocalViewCapture(projectId: string) {
           stop()
           reject(new Error(event.error))
         }
+        const giveUp = window.setTimeout(() => {
+          stop()
+          reject(new Error('The picture took too long'))
+        }, READY_WAIT_MS)
         emitter.on('snapshot:captured', onCaptured)
         emitter.on('snapshot:capture-failed', onFailed)
         emitter.emit('camera-controls:generate-thumbnail', {

@@ -92,9 +92,14 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       case 'unlock':
         await variants.setLocked(baselineId, body.action === 'lock')
         return sceneApiJson(request, { baselineId, locked: body.action === 'lock' })
-      case 'clear_conflicts':
+      case 'clear_conflicts': {
+        const variant = await variants.getVariant(body.variantId)
+        if (!variant || variant.baselineId !== baselineId) {
+          return sceneApiJson(request, { error: 'not_found' }, { status: 404 })
+        }
         await variants.clearConflicts(body.variantId)
         return sceneApiJson(request, { ok: true })
+      }
     }
   } catch (error) {
     return variantApiError(request, error)

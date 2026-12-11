@@ -231,9 +231,9 @@ export function EditorLayoutMobile({
           <div className="relative h-full w-full">
             {(viewBar || viewerToolbarLeft || viewerToolbarRight) && !isCaptureMode && (
               <div className="pointer-events-none absolute top-3 right-3 left-3 z-20 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2">
                   {viewBar && (
-                    <div data-view-bar={0}>
+                    <div className="min-w-0" data-view-bar={0}>
                       <ViewTabs className="shadow-elevation-4" pane={0} />
                     </div>
                   )}
@@ -242,7 +242,7 @@ export function EditorLayoutMobile({
                   </div>
                 </div>
                 {hasScene && (
-                  <div className="pointer-events-auto flex items-center gap-2">
+                  <div className="pointer-events-auto flex shrink-0 items-center gap-2">
                     {viewerToolbarRight}
                   </div>
                 )}

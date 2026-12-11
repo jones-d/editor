@@ -6,7 +6,6 @@ import {
   DRONE_SLOW_MULTIPLIER,
   DRONE_SPEED,
   dollyDrone,
-  isZoomWheel,
   readDroneInput,
   seedDroneLook,
   stepDroneFlight,
@@ -96,12 +95,5 @@ describe('trackpad and wheel in drone flight', () => {
 
   test('one event cannot leap', () => {
     expect(wheelDollyMetres({ deltaY: -5000, ctrlKey: false })).toBe(3)
-  })
-
-  test('a two-finger scroll looks; a pinch and a wheel notch zoom', () => {
-    expect(isZoomWheel({ deltaX: 3, deltaY: 7, deltaMode: 0, ctrlKey: false })).toBe(false)
-    expect(isZoomWheel({ deltaX: 0, deltaY: 4, deltaMode: 0, ctrlKey: false })).toBe(false)
-    expect(isZoomWheel({ deltaX: 0, deltaY: 4, deltaMode: 0, ctrlKey: true })).toBe(true)
-    expect(isZoomWheel({ deltaX: 0, deltaY: 100, deltaMode: 0, ctrlKey: false })).toBe(true)
   })
 })

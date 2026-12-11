@@ -248,7 +248,7 @@ function LevelRow({
           </button>
 
           <button
-            className="flex min-w-0 flex-1 items-center justify-start py-1.5 pr-2 pl-1 font-medium text-xs"
+            className="flex min-w-0 flex-1 items-center justify-start py-1.5 pr-2 pl-1 font-medium text-xs pointer-coarse:min-h-11"
             onClick={onSelect}
             onDoubleClick={(e) => {
               e.stopPropagation()

@@ -266,7 +266,7 @@ function LevelModeToggle() {
         ) : (
           <IconifyIcon height={14} icon="charm:stack-push" width={14} />
         )}
-        <span className="font-medium text-xs">
+        <span className="font-medium text-xs max-sm:sr-only">
           {levelMode === 'manual'
             ? i18n._({ id: 'app.viewerToolbar.stack', message: 'Stack' })
             : modeLabel}
@@ -308,7 +308,7 @@ function WallModeToggle() {
         type="button"
       >
         <Image alt="" className="h-4 w-4 object-contain" height={16} src={config.icon} width={16} />
-        <span className="font-medium text-xs">{i18n._(config.label)}</span>
+        <span className="font-medium text-xs max-sm:sr-only">{i18n._(config.label)}</span>
       </button>
     </ToolbarTooltip>
   )
@@ -486,7 +486,7 @@ function DisplayMenu() {
             type="button"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-            <span className="font-medium text-xs">
+            <span className="font-medium text-xs max-sm:sr-only">
               {i18n._({ id: 'app.viewerToolbar.display', message: 'Display' })}
             </span>
           </button>

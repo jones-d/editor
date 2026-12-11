@@ -57,13 +57,13 @@ export const ActionButton = React.forwardRef<HTMLButtonElement, ActionButtonProp
             <div
               className={cn(
                 'flex h-full w-full items-center justify-center transition-transform',
-                shortcut && '-translate-x-0.5 -translate-y-0.5',
+                shortcut && 'pointer-fine:-translate-x-0.5 pointer-fine:-translate-y-0.5',
               )}
             >
               {children}
             </div>
             {shortcut && (
-              <div className="absolute right-1 bottom-1 rounded border border-border/40 bg-background/40 px-1 py-[2px] backdrop-blur-md">
+              <div className="absolute right-1 bottom-1 rounded border pointer-coarse:hidden border-border/40 bg-background/40 px-1 py-[2px] backdrop-blur-md">
                 <span className="block font-medium font-mono text-[9px] text-muted-foreground/70 leading-none">
                   {shortcut}
                 </span>

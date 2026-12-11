@@ -20,6 +20,8 @@ export type ViewState = {
   tour: boolean
   /** Where the walk-through starts, or goes next. */
   place: TourPlace | null
+  /** False for a pane the page has covered: it stops drawing until shown again. */
+  visible: boolean
 }
 
 export type TourPlace = { roomId: string } | { point: Vec3 }
@@ -42,6 +44,8 @@ export type PaneHighlights = {
 
 export type PaneMessage =
   | { source: 'pascal-pane'; type: 'ready' }
+  /** The model is built and the camera can be set: the page answers with the view to join. */
+  | { source: 'pascal-pane'; type: 'scene-ready' }
   | { source: 'pascal-pane'; type: 'camera'; pose: CameraPose }
   | { source: 'pascal-pane'; type: 'exit-tour' }
   /** A click on the house in 3D: walk from there. */

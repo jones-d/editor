@@ -12,9 +12,9 @@ type ProjectVariants = {
 }
 
 const PILL =
-  'flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 font-medium text-sm transition-colors hover:bg-accent'
+  'flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 font-medium text-sm transition-colors hover:bg-accent pointer-coarse:min-h-11'
 const ROW =
-  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent'
+  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent pointer-coarse:min-h-11'
 
 const AUTHORS: Record<string, string> = {
   editor: 'edited by hand',
@@ -131,11 +131,11 @@ export function VariantBar({
         >
           <input
             checked={asIsUpdate}
-            className="h-3.5 w-3.5"
+            className="h-3.5 w-3.5 pointer-coarse:h-5 pointer-coarse:w-5"
             onChange={(event) => onAsIsUpdateChange(event.target.checked)}
             type="checkbox"
           />
-          <span className="hidden lg:inline">Update as-is</span>
+          <span className="max-sm:sr-only">Update as-is</span>
         </label>
       )}
 
@@ -158,7 +158,7 @@ export function VariantBar({
       </button>
 
       {open === 'variants' && (
-        <div className="absolute top-full left-0 z-50 mt-1 w-80 rounded-lg border border-border bg-background p-1.5 shadow-xl">
+        <div className="absolute top-full left-0 z-50 mt-1 w-80 max-w-[calc(100vw-1rem)] rounded-lg border border-border bg-background p-1.5 shadow-xl">
           <a className={cn(ROW, isBaseline && 'bg-accent/60')} href={`/project/${baseline.id}`}>
             {baseline.locked ? (
               <Lock className="h-3.5 w-3.5" />
@@ -186,7 +186,7 @@ export function VariantBar({
               </a>
               <a
                 aria-label={`Compare ${variant.name} with the as-is house`}
-                className="rounded-md p-1.5 hover:bg-accent"
+                className="rounded-md p-1.5 hover:bg-accent pointer-coarse:p-3"
                 href={`/compare/${baseline.id}/${variant.id}`}
                 title="Before / after"
               >
@@ -293,7 +293,7 @@ function HistoryPanel({
   }
 
   return (
-    <div className="absolute top-full left-0 z-50 mt-1 max-h-[70vh] w-96 overflow-y-auto rounded-lg border border-border bg-background p-2 shadow-xl">
+    <div className="absolute top-full left-0 z-50 mt-1 max-h-[70dvh] w-96 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-border bg-background p-2 shadow-xl">
       <h2 className="px-1 font-semibold text-sm">Version history</h2>
       {message && <p className="px-1 py-1 text-amber-400 text-xs">{message}</p>}
       {versions === null && <p className="px-1 py-2 text-muted-foreground text-xs">Loading…</p>}
@@ -311,9 +311,9 @@ function HistoryPanel({
               {new Date(version.createdAt).toLocaleString()} ·{' '}
               {AUTHORS[version.authorKind] ?? version.authorKind}
             </div>
-            <div className="mt-1 flex gap-1.5 text-xs">
+            <div className="mt-1 flex flex-wrap gap-1.5 text-xs pointer-coarse:gap-3">
               <a
-                className="rounded border border-border px-2 py-0.5 hover:bg-accent"
+                className="rounded border border-border px-2 py-0.5 hover:bg-accent pointer-coarse:px-3 pointer-coarse:py-2"
                 href={`/pane/${sceneId}?v=${version.version}`}
                 rel="noopener"
                 target="_blank"
@@ -322,7 +322,7 @@ function HistoryPanel({
               </a>
               {isBaseline && (
                 <button
-                  className="rounded border border-border px-2 py-0.5 hover:bg-accent"
+                  className="rounded border border-border px-2 py-0.5 hover:bg-accent pointer-coarse:px-3 pointer-coarse:py-2"
                   onClick={() => void branch(version.version)}
                   type="button"
                 >
@@ -330,7 +330,7 @@ function HistoryPanel({
                 </button>
               )}
               <button
-                className="rounded border border-border px-2 py-0.5 hover:bg-accent"
+                className="rounded border border-border px-2 py-0.5 hover:bg-accent pointer-coarse:px-3 pointer-coarse:py-2"
                 onClick={() => void restore(version.version)}
                 type="button"
               >

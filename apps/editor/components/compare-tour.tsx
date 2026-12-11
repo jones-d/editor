@@ -370,6 +370,7 @@ export function TourControls({
     }
 
     const onDown = (event: PointerEvent) => {
+      if (event.button !== 0) return
       press = { x: event.clientX, y: event.clientY, id: event.pointerId, moved: false }
       canvas.setPointerCapture(event.pointerId)
     }
@@ -395,12 +396,14 @@ export function TourControls({
       press = null
     }
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onExit()
-      else if (event.key === 'ArrowUp' || event.key === 'w') stepBy(STEP_M)
-      else if (event.key === 'ArrowDown' || event.key === 's') stepBy(-STEP_M)
-      else if (event.key === 'ArrowLeft' || event.key === 'a')
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
+      if (key === 'Escape') onExit()
+      else if (key === 'ArrowUp' || key === 'w') stepBy(STEP_M)
+      else if (key === 'ArrowDown' || key === 's') stepBy(-STEP_M)
+      else if (key === 'ArrowLeft' || key === 'a')
         glideTo(tour.position.clone(), tour.yaw + TURN_RAD)
-      else if (event.key === 'ArrowRight' || event.key === 'd')
+      else if (key === 'ArrowRight' || key === 'd')
         glideTo(tour.position.clone(), tour.yaw - TURN_RAD)
       else return
       event.preventDefault()
@@ -478,6 +481,7 @@ export function EnterOnClick({ onEnter }: { onEnter: (point: Vec3) => void }) {
     const pointer = new Vector2()
     let press: { x: number; y: number; at: number } | null = null
     const onDown = (event: PointerEvent) => {
+      if (event.button !== 0) return
       press =
         event.button === 0 ? { x: event.clientX, y: event.clientY, at: event.timeStamp } : null
     }
